@@ -1,0 +1,25 @@
+[
+  {
+    "id": "find-auto-close",
+    "question": "Which function checks whether a resolved ticket can close automatically?",
+    "answerable": true,
+    "evidence": [
+      {"path": "queue_rules.py", "start_line": 12, "end_line": 13, "contains": "def can_auto_close("}
+    ]
+  },
+  {
+    "id": "enterprise-outage",
+    "question": "How soon must an enterprise customer receive a response during an outage?",
+    "answerable": true,
+    "evidence": [
+      {"path": "queue_rules.py", "start_line": 3, "end_line": 3, "contains": "\"enterprise\""},
+      {"path": "queue_rules.py", "start_line": 6, "end_line": 9, "contains": "return 1"}
+    ]
+  },
+  {
+    "id": "unknown-notifications",
+    "question": "Which Slack channel is notified when a ticket is closed?",
+    "answerable": false,
+    "evidence": []
+  }
+]
