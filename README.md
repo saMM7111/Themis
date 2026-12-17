@@ -46,6 +46,33 @@ limits are 25 MB and 80 MB. The worker skips links, common generated and
 vendor paths, binaries, and recognizable credential files. It reads
 archive members as data without extracting them onto disk or running code.
 
+The worker builds a lexical code index for each completed snapshot. Use
+**Browse source** and **Search source** to find a symbol or source excerpt
+and open its exact line range. The index uses Tree-sitter for Python and
+TypeScript definitions, Markdown headings for documentation, and bounded
+line chunks for other files or parse failures.
+
+### Enable local semantic search
+
+The default stack runs lexical search. To add semantic matches, download the
+pinned [BGE small model](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a)
+and start the Compose embedding service. The service verifies both files
+against pinned checksums and computes embeddings locally.
+
+```powershell
+$modelDir = '.models/bge-small-en-v1.5'
+$modelRevision = 'https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a'
+New-Item -ItemType Directory -Path $modelDir -Force | Out-Null
+Invoke-WebRequest "$modelRevision/tokenizer.json" -OutFile "$modelDir/tokenizer.json"
+Invoke-WebRequest "$modelRevision/onnx/model.onnx" -OutFile "$modelDir/model.onnx"
+docker compose -f compose.yaml -f compose.embedding.yaml up -d --build --wait
+```
+
+Search combines lexical and vector ranks once the embedding worker publishes
+the snapshot's vectors. It continues using the lexical index while vectors
+are being built. The `/search` API reports which mode it used and accepts an
+explicit lexical mode for evaluation.
+
 ## Run checks
 
 Activate a Python 3.13 virtual environment, then run the checks from the repository root.

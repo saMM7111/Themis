@@ -105,6 +105,38 @@ def test_public_repository_import_is_immutable_and_owner_scoped(client):
     assert source.is_success, source.text
     assert "class Signer" in source.json()["content"]
     assert client.get(f"{path}/tree", headers=owner).json()
+    inventory = client.get(f"{path}/overview", headers=owner)
+    assert inventory.is_success, inventory.text
+    assert inventory.json()["snapshot"]["id"] == snapshot_id
+    assert "pyproject.toml" in inventory.json()["manifests"]
+    query = {
+        "repository_id": repository["id"], "snapshot_id": snapshot_id, "query": "Signer", "mode": "lexical"
+    }
+    assert client.post("/search", json=query, headers=outsider).status_code == 404
+    deadline = monotonic() + 30
+    while (search := client.post("/search", json=query, headers=owner)).status_code == 409:
+        assert monotonic() < deadline, "Snapshot did not become searchable"
+        sleep(0.5)
+    assert search.is_success, search.text
+    result = search.json()
+    assert result["commit_sha"] == job["commit_sha"]
+    hit = next(hit for hit in result["hits"] if hit["symbol"] == "Signer")
+    assert hit["path"] == params["path"]
+    original = source.json()["content"].split("\n")
+    assert hit["content"] == "\n".join(original[hit["start_line"] - 1:hit["end_line"]])
+
+    if os.environ.get("THEMIS_TEST_EMBEDDINGS"):
+        deadline = monotonic() + 150
+        while True:
+            response = client.post("/search", json={**query, "mode": "hybrid"}, headers=owner)
+            assert response.is_success, response.text
+            hybrid = response.json()
+            if hybrid["mode"] == "hybrid":
+                break
+            assert monotonic() < deadline, "Snapshot embeddings did not finish"
+            sleep(2)
+        assert hybrid["snapshot_id"] == snapshot_id
+        assert any(hit["path"] == params["path"] and hit["symbol"] == "Signer" for hit in hybrid["hits"])
 
     refresh = client.post(f"{path}/index", headers=owner)
     assert refresh.status_code == 202, refresh.text
