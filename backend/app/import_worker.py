@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_engine
 from app.github_source import ArchiveContents, ImportErrorDetail, fetch_archive, resolve_commit
+from app.index_worker import index_next
 from app.models import RUNNING_IMPORT_STATES, ImportJob, Repository, Snapshot, SourceFile
 
 logger = logging.getLogger(__name__)
@@ -167,6 +168,7 @@ def main() -> None:
                 claim = claim_next()
                 if claim is not None:
                     run_import(client, claim)
+                if index_next() or claim is not None:
                     continue
             except SQLAlchemyError as error:
                 logger.warning("Import database operation failed with %s", type(error).__name__)

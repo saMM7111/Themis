@@ -1,7 +1,9 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, UniqueConstraint, func
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import Computed, DateTime, ForeignKey, Index, String, Text, UniqueConstraint, func
+from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 RUNNING_IMPORT_STATES = ("resolving", "fetching", "saving")
@@ -84,3 +86,55 @@ class ImportJob(Base):
     branch: Mapped[str | None] = mapped_column(String(255))
     commit_sha: Mapped[str | None] = mapped_column(String(40))
     error: Mapped[str | None] = mapped_column(Text)
+
+
+class IndexGeneration(Base):
+    __tablename__ = "index_generations"
+    __table_args__ = (UniqueConstraint("snapshot_id", "profile"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    snapshot_id: Mapped[UUID] = mapped_column(ForeignKey("snapshots.id", ondelete="CASCADE"))
+    profile: Mapped[str] = mapped_column(String(80))
+    chunk_count: Mapped[int]
+
+
+class CodeChunk(Base):
+    __tablename__ = "chunks"
+    __table_args__ = (
+        UniqueConstraint("generation_id", "file_id", "ordinal"),
+        Index("ix_chunks_search_vector", "search_vector", postgresql_using="gin"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    generation_id: Mapped[UUID] = mapped_column(ForeignKey("index_generations.id", ondelete="CASCADE"))
+    file_id: Mapped[UUID] = mapped_column(ForeignKey("files.id", ondelete="CASCADE"))
+    ordinal: Mapped[int]
+    start_line: Mapped[int]
+    end_line: Mapped[int]
+    symbol: Mapped[str | None] = mapped_column(String(500))
+    kind: Mapped[str | None] = mapped_column(String(20))
+    content: Mapped[str] = mapped_column(Text)
+    search_text: Mapped[str] = mapped_column(Text)
+    search_vector: Mapped[str] = mapped_column(
+        TSVECTOR, Computed("to_tsvector('english'::regconfig, search_text)", persisted=True)
+    )
+
+
+class EmbeddingGeneration(Base):
+    __tablename__ = "embedding_generations"
+    __table_args__ = (UniqueConstraint("index_generation_id", "profile"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    index_generation_id: Mapped[UUID] = mapped_column(ForeignKey("index_generations.id", ondelete="CASCADE"))
+    profile: Mapped[str] = mapped_column(String(120))
+
+
+class PassageEmbedding(Base):
+    __tablename__ = "embeddings"
+
+    generation_id: Mapped[UUID] = mapped_column(
+        ForeignKey("embedding_generations.id", ondelete="CASCADE"), primary_key=True
+    )
+    chunk_id: Mapped[UUID] = mapped_column(ForeignKey("chunks.id", ondelete="CASCADE"), primary_key=True)
+    ordinal: Mapped[int] = mapped_column(primary_key=True)
+    vector: Mapped[list[float]] = mapped_column(Vector(384))

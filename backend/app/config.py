@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings
@@ -7,6 +8,7 @@ from pydantic_settings import BaseSettings
 class Settings(BaseSettings):
     database_url: str
     auth_secret: SecretStr = Field(repr=False)
+    embedding_model_dir: Path | None = None
 
     @field_validator("auth_secret")
     @classmethod

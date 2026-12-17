@@ -1,0 +1,20 @@
+services:
+  api:
+    environment:
+      EMBEDDING_MODEL_DIR: /models
+    volumes:
+      - ./.models/bge-small-en-v1.5:/models:ro
+
+  embedder:
+    build: ./backend
+    command: ["python", "-m", "app.embedding_worker"]
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg://themis:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db/themis
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET in .env}
+      EMBEDDING_MODEL_DIR: /models
+    volumes:
+      - ./.models/bge-small-en-v1.5:/models:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully

@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.auth import SignedInUser
@@ -68,6 +68,19 @@ class FileView(BaseModel):
 
 class SourceView(FileView):
     content: str
+
+
+class LanguageSummary(BaseModel):
+    language: str
+    files: int
+
+
+class RepositoryOverview(BaseModel):
+    snapshot: SnapshotView
+    languages: list[LanguageSummary]
+    modules: list[str]
+    manifests: list[str]
+    entry_point_candidates: list[str]
 
 
 def require_workspace(database: Database, workspace_id: UUID, user_id: UUID) -> None:
@@ -197,6 +210,36 @@ def repository_tree(
         select(SourceFile.path, SourceFile.language, SourceFile.line_count, SourceFile.size_bytes)
         .where(SourceFile.snapshot_id == snapshot.id).order_by(SourceFile.path).offset(offset).limit(100)
     ).mappings())
+
+
+@router.get("/repositories/{repository_id}/overview", response_model=RepositoryOverview)
+def repository_overview(
+    repository_id: UUID, user: SignedInUser, database: Database, snapshot_id: UUID | None = None,
+) -> RepositoryOverview:
+    repository = require_repository(database, repository_id, user.id)
+    snapshot = require_snapshot(database, repository.id, snapshot_id)
+    scope = SourceFile.snapshot_id == snapshot.id
+    count = func.count().label("files")
+    languages = database.execute(select(SourceFile.language, count).where(scope)
+        .group_by(SourceFile.language).order_by(count.desc(), SourceFile.language)).mappings()
+    directory = case(
+        (func.strpos(SourceFile.path, "/") > 0, func.split_part(SourceFile.path, "/", 1)),
+        else_=".",
+    ).label("directory")
+    modules = database.scalars(select(directory).where(scope).distinct().order_by(directory).limit(30))
+    manifests = database.scalars(select(SourceFile.path).where(scope, (
+        (SourceFile.language == "Manifest") | SourceFile.path.regexp_match(
+            r"(^|/)(pyproject\.toml|package\.json|Cargo\.toml|setup\.cfg|compose\.ya?ml)$"
+        )
+    )).order_by(SourceFile.path).limit(30))
+    entry_points = database.scalars(select(SourceFile.path).where(scope, SourceFile.path.regexp_match(
+        r"(^|/)(__main__\.py|main\.py|app\.py|manage\.py|cli\.py|main\.tsx?|index\.tsx?)$"
+    )).order_by(SourceFile.path).limit(30))
+    return RepositoryOverview(
+        snapshot=SnapshotView.model_validate(snapshot),
+        languages=[LanguageSummary.model_validate(row) for row in languages],
+        modules=list(modules), manifests=list(manifests), entry_point_candidates=list(entry_points),
+    )
 
 
 @router.get("/repositories/{repository_id}/files", response_model=SourceView)
