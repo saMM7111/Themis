@@ -1,4 +1,5 @@
 import os
+from time import monotonic, sleep
 from uuid import uuid4
 
 import httpx
@@ -59,3 +60,59 @@ def test_workspace_access_is_limited_to_its_owner(client):
     path = f"/workspaces/{workspace['id']}"
     assert client.get(path, headers=first).json() == workspace
     assert client.get(path, headers=second).status_code == 404
+
+
+def wait_for_import(client, headers, job_id, expected_status="completed"):
+    deadline = monotonic() + 40
+    while monotonic() < deadline:
+        response = client.get(f"/jobs/{job_id}", headers=headers)
+        assert response.is_success, response.text
+        job = response.json()
+        if job["status"] in {"completed", "failed"}:
+            assert job["status"] == expected_status, job
+            return job
+        sleep(0.5)
+    pytest.fail("Import did not finish")
+
+
+@pytest.mark.skipif(
+    not os.environ.get("THEMIS_TEST_GITHUB"), reason="Set THEMIS_TEST_GITHUB=1 for a live public import"
+)
+def test_public_repository_import_is_immutable_and_owner_scoped(client):
+    owner = register(client, credentials())
+    outsider = register(client, credentials())
+    workspace = client.get("/workspaces", headers=owner).json()[0]["id"]
+    root = f"/workspaces/{workspace}/repositories"
+    github = {"repository": "https://github.com/pallets/itsdangerous"}
+
+    assert client.post(root, json=github, headers=outsider).status_code == 404
+    first = client.post(root, json=github, headers=owner)
+    assert first.status_code == 202, first.text
+    repository = first.json()
+    repeat = client.post(root, json={"repository": "pallets/ItsDangerous"}, headers=owner)
+    assert repeat.json()["job"]["id"] == repository["job"]["id"]
+    path = f"/repositories/{repository['id']}"
+    job = wait_for_import(client, owner, repository["job"]["id"])
+    assert client.get(f"/jobs/{job['id']}", headers=outsider).status_code == 404
+
+    snapshots = client.get(f"{path}/snapshots", headers=owner).json()
+    assert len(snapshots) == 1
+    assert snapshots[0]["commit_sha"] == job["commit_sha"]
+    snapshot_id = snapshots[0]["id"]
+    params = {"snapshot_id": snapshot_id, "path": "src/itsdangerous/signer.py"}
+    assert client.get(f"{path}/files", params=params, headers=outsider).status_code == 404
+    source = client.get(f"{path}/files", params=params, headers=owner)
+    assert source.is_success, source.text
+    assert "class Signer" in source.json()["content"]
+    assert client.get(f"{path}/tree", headers=owner).json()
+
+    refresh = client.post(f"{path}/index", headers=owner)
+    assert refresh.status_code == 202, refresh.text
+    updated = wait_for_import(client, owner, refresh.json()["id"])
+    if updated["commit_sha"] == job["commit_sha"]:
+        assert client.get(f"{path}/snapshots", headers=owner).json() == snapshots
+
+    invalid = client.post(root, json={**github, "branch": "themis-nonexistent-branch"}, headers=owner)
+    failed = wait_for_import(client, owner, invalid.json()["job"]["id"], expected_status="failed")
+    assert failed["error"]
+    assert client.get(f"{path}/files", params=params, headers=owner).is_success

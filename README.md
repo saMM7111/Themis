@@ -1,8 +1,8 @@
 # Themis
 
-Themis is an AI-powered code analysis and documentation platform. Phase 1
-provides a local Next.js workspace, a FastAPI service, PostgreSQL with pgvector,
-and account registration with one personal workspace per user.
+Themis is an AI-powered code analysis and documentation platform. Its Next.js
+workspace imports public GitHub repositories at a specific commit and lets
+workspace owners browse the imported source.
 
 ## Start locally
 
@@ -21,11 +21,30 @@ URL-safe because Compose passes it in the connection URL. Open
 [API docs](http://localhost:8000/docs) and
 [readiness](http://localhost:8000/health/ready) use port 8000 by default.
 
-Compose waits for PostgreSQL, applies Alembic migrations, then starts the API
-and frontend. PostgreSQL persists in a named volume. Run `docker compose down`
+Compose waits for PostgreSQL, applies Alembic migrations, then starts the API,
+import worker, and frontend. PostgreSQL persists in a named volume. Run `docker compose down`
 to stop the stack while retaining data. The included configuration binds ports
 to loopback and uses HTTP locally. Set `COOKIE_SECURE=true` if you run the
 frontend behind HTTPS.
+
+## Import a repository
+
+Open your personal workspace and enter a public GitHub `owner/repo` or its HTTPS
+URL. Leave the branch blank to use the repository's default. The worker
+resolves the branch to a commit before downloading source. The workspace shows
+progress, file counts, and a source browser pinned to the completed snapshot.
+Use **Refresh import** to resolve the branch again or retry a failed import.
+
+The worker uses the PostgreSQL job table as its durable queue. Snapshot
+publication and job completion share a transaction, so a failed refresh
+leaves the previous published snapshot available. Imports use GitHub's
+anonymous public endpoints and share their request limits.
+
+Imports allow up to 2,000 UTF-8 source and documentation files, 500 KB per
+file, and 20 MB of accepted source. The compressed and expanded archive
+limits are 25 MB and 80 MB. The worker skips links, common generated and
+vendor paths, binaries, and recognizable credential files. It reads
+archive members as data without extracting them onto disk or running code.
 
 ## Run checks
 
@@ -38,6 +57,10 @@ npm --prefix apps/web ci
 npm --prefix apps/web run typecheck
 npm --prefix apps/web run build
 ```
+
+Set `THEMIS_TEST_GITHUB=1` alongside `THEMIS_TEST_API_URL` to exercise a public
+GitHub import in the disposable stack. The worker needs outbound HTTPS to
+`api.github.com` and `codeload.github.com` for this check.
 
 Integration tests register accounts, so point `THEMIS_TEST_API_URL` at a disposable
 stack. For example, in PowerShell with `.env` already configured, use a separate
