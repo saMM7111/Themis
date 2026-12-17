@@ -4,12 +4,13 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import auth, workspaces
+from app import auth, repositories, workspaces
 from app.db import Database
 
 app = FastAPI(title="Themis API", version="0.1.0")
 app.include_router(auth.router)
 app.include_router(workspaces.router)
+app.include_router(repositories.router)
 
 
 @app.exception_handler(RequestValidationError)

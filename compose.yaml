@@ -41,6 +41,14 @@ services:
       timeout: 4s
       retries: 20
 
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.import_worker"]
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
   web:
     build: ./apps/web
     ports:

@@ -1,0 +1,177 @@
+import logging
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from time import sleep
+from uuid import UUID
+
+import httpx
+from sqlalchemy import insert, select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.db import get_engine
+from app.github_source import ArchiveContents, ImportErrorDetail, fetch_archive, resolve_commit
+from app.models import RUNNING_IMPORT_STATES, ImportJob, Repository, Snapshot, SourceFile
+
+logger = logging.getLogger(__name__)
+LEASE = timedelta(minutes=5)
+MAX_ATTEMPTS = 3
+
+
+@dataclass(frozen=True)
+class Claim:
+    job_id: UUID
+    repository_id: UUID
+    attempt: int
+    slug: str
+    requested_branch: str
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def claim_next() -> Claim | None:
+    with Session(get_engine()) as database, database.begin():
+        job = database.scalar(
+            select(ImportJob).where(
+                (ImportJob.status == "queued")
+                | (ImportJob.status.in_(RUNNING_IMPORT_STATES) & (ImportJob.lease_until < now()))
+            ).order_by(ImportJob.created_at, ImportJob.id).limit(1).with_for_update(skip_locked=True)
+        )
+        if job is None:
+            return None
+        if job.attempts >= MAX_ATTEMPTS:
+            job.status = "failed"
+            job.lease_until = None
+            job.error = "Import was interrupted repeatedly. Retry the import."
+            return None
+        repository = database.get(Repository, job.repository_id)
+        if repository is None:
+            return None
+        job.status = "resolving"
+        job.attempts += 1
+        job.lease_until = now() + LEASE
+        return Claim(job.id, repository.id, job.attempts, repository.slug, repository.branch)
+
+
+def leased_job(database: Session, claim: Claim) -> ImportJob | None:
+    return database.scalar(select(ImportJob).where(
+        ImportJob.id == claim.job_id, ImportJob.attempts == claim.attempt,
+        ImportJob.status.in_(RUNNING_IMPORT_STATES), ImportJob.lease_until >= now(),
+    ).with_for_update())
+
+
+def known_snapshot(database: Session, job: ImportJob) -> Snapshot | None:
+    return database.scalar(select(Snapshot).where(
+        Snapshot.repository_id == job.repository_id, Snapshot.commit_sha == job.commit_sha
+    ))
+
+
+def complete(job: ImportJob, snapshot: Snapshot) -> None:
+    job.snapshot_id = snapshot.id
+    job.status = "completed"
+    job.lease_until = None
+    job.error = None
+
+
+def prepare_fetch(client: httpx.Client, claim: Claim) -> str | None:
+    with Session(get_engine()) as database:
+        job = database.get(ImportJob, claim.job_id)
+        if job is None:
+            return None
+        branch, commit = job.branch, job.commit_sha
+
+    if branch is None or commit is None:
+        branch, commit = resolve_commit(client, claim.slug, claim.requested_branch)
+
+    with Session(get_engine()) as database, database.begin():
+        job = leased_job(database, claim)
+        if job is None:
+            return None
+        job.branch, job.commit_sha = branch, commit
+        snapshot = known_snapshot(database, job)
+        if snapshot is not None:
+            complete(job, snapshot)
+            return None
+        job.status = "fetching"
+        job.lease_until = now() + LEASE
+        return commit
+
+
+def publish(claim: Claim, contents: ArchiveContents) -> None:
+    with Session(get_engine()) as database, database.begin():
+        job = leased_job(database, claim)
+        if job is None:
+            return
+        job.status = "saving"
+        job.lease_until = now() + LEASE
+
+    with Session(get_engine()) as database, database.begin():
+        job = leased_job(database, claim)
+        if job is None:
+            return
+        snapshot = Snapshot(
+            repository_id=job.repository_id,
+            commit_sha=job.commit_sha,
+            file_count=len(contents.files),
+            skipped_count=contents.skipped_count,
+            failed_count=contents.failed_count,
+            size_bytes=contents.size_bytes,
+        )
+        database.add(snapshot)
+        database.flush()
+        database.execute(insert(SourceFile), [
+            {
+                "snapshot_id": snapshot.id,
+                "path": file.path,
+                "language": file.language,
+                "sha256": file.sha256,
+                "line_count": file.line_count,
+                "size_bytes": file.size_bytes,
+                "content": file.content,
+            }
+            for file in contents.files
+        ])
+        complete(job, snapshot)
+
+
+def fail(claim: Claim, message: str) -> None:
+    with Session(get_engine()) as database, database.begin():
+        job = leased_job(database, claim)
+        if job is not None:
+            job.status = "failed"
+            job.error = message
+            job.lease_until = None
+
+
+def run_import(client: httpx.Client, claim: Claim) -> None:
+    try:
+        commit = prepare_fetch(client, claim)
+        if commit is not None:
+            publish(claim, fetch_archive(client, claim.slug, commit))
+    except ImportErrorDetail as error:
+        fail(claim, str(error))
+    except SQLAlchemyError:
+        raise
+    except Exception as error:
+        logger.error("Import %s failed with %s", claim.job_id, type(error).__name__)
+        fail(claim, "Could not process the repository archive. Retry the import.")
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO)
+    with httpx.Client(timeout=10, headers={"User-Agent": "Themis repository importer"}) as client:
+        while True:
+            try:
+                claim = claim_next()
+                if claim is not None:
+                    run_import(client, claim)
+                    continue
+            except SQLAlchemyError as error:
+                logger.warning("Import database operation failed with %s", type(error).__name__)
+            sleep(2)
+
+
+if __name__ == "__main__":
+    main()
