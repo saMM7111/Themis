@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { signOut } from "../actions";
 import { api, sessionCookie } from "../api-client";
+import { Repositories } from "./repositories";
 
 async function getWorkspace(token: string) {
   const headers = { Authorization: `Bearer ${token}` };
@@ -17,9 +18,15 @@ async function getWorkspace(token: string) {
   return { user, items };
 }
 
-export default async function WorkspacePage() {
+export default async function WorkspacePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ offset?: string }>;
+}) {
   const token = (await cookies()).get(sessionCookie)?.value;
   if (!token) redirect("/");
+  const { offset: rawOffset } = await searchParams;
+  const offset = /^\d{1,9}$/.test(rawOffset ?? "") ? Number(rawOffset) : 0;
   const data = await getWorkspace(token).catch(() => undefined);
   if (data === null) redirect("/");
 
@@ -35,11 +42,11 @@ export default async function WorkspacePage() {
         </form>
       </div>
       {data ? (
-        <ul className="grid gap-4 sm:grid-cols-2">
+        <ul className="grid gap-8">
           {data.items.map((item) => (
-            <li key={item.id} className="panel">
+            <li key={item.id} className="grid gap-5">
               <h2 className="text-xl font-semibold">{item.name}</h2>
-              <p className="muted mt-2 text-sm">No repositories yet.</p>
+              <Repositories workspace={item.id} token={token} offset={offset} />
             </li>
           ))}
         </ul>
