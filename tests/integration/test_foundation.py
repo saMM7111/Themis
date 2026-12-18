@@ -125,6 +125,59 @@ def test_public_repository_import_is_immutable_and_owner_scoped(client):
     original = source.json()["content"].split("\n")
     assert hit["content"] == "\n".join(original[hit["start_line"] - 1:hit["end_line"]])
 
+    conversation_input = {
+        "repository_id": repository["id"], "snapshot_id": snapshot_id, "request_id": str(uuid4()),
+    }
+    conversation = client.post("/conversations", json=conversation_input, headers=owner)
+    assert conversation.status_code == 201, conversation.text
+    conversation_id = conversation.json()["id"]
+    assert client.post("/conversations", json=conversation_input, headers=owner).json()["id"] == conversation_id
+    messages = f"/conversations/{conversation_id}/messages"
+    question = {"request_id": str(uuid4()), "text": "Where is Signer?"}
+    assert client.post(messages, json=question, headers=outsider).status_code == 404
+    answer = client.post(messages, json=question, headers=owner)
+    assert answer.is_success, answer.text
+    assert answer.json()["answer"]["claims"]
+    first_citation = answer.json()["answer"]["claims"][0]["citation"]
+    assert first_citation["commit_sha"] == job["commit_sha"]
+    assert first_citation["path"] == params["path"]
+    assert client.post(messages, json=question, headers=owner).json()["id"] == answer.json()["id"]
+    assert client.post(messages, json={**question, "text": "Different question"}, headers=owner).status_code == 409
+    unsupported = client.post(messages, json={
+        "request_id": str(uuid4()), "text": "Which Slack channel gets an outage notification?",
+    }, headers=owner)
+    assert unsupported.json()["answer"]["claims"] == []
+    assert len(client.get(messages, headers=owner).json()) == 2
+
+    docs = f"{path}/documents"
+    guides = {}
+    for audience in ("developer", "product", "lead"):
+        body = {"snapshot_id": snapshot_id, "request_id": str(uuid4()), "audience": audience}
+        response = client.post(docs, json=body, headers=owner)
+        assert response.status_code == 202, response.text
+        guide_id = response.json()["id"]
+        assert client.post(docs, json=body, headers=owner).json()["id"] == guide_id
+        guide_path = f"/documents/{guide_id}"
+        assert client.get(guide_path, headers=outsider).status_code == 404
+        deadline = monotonic() + 35
+        while True:
+            guide = client.get(guide_path, headers=owner).json()
+            if guide["status"] in {"failed", "completed"}:
+                assert guide["status"] == "completed", guide
+                break
+            assert monotonic() < deadline, guide
+            sleep(0.5)
+        guides[audience] = [part["title"] for part in guide["sections"]]
+        assert any(part["claims"] for part in guide["sections"])
+        assert guide["commit_sha"] == job["commit_sha"]
+        exported = client.get(f"{guide_path}/export", headers=owner)
+        assert exported.is_success, exported.text
+        assert exported.headers["content-type"].startswith("text/markdown")
+        assert guide["index_generation_id"] in exported.text
+        assert f"/blob/{job['commit_sha']}/" in exported.text
+        assert client.get(f"{guide_path}/export", headers=outsider).status_code == 404
+    assert len({tuple(titles) for titles in guides.values()}) == 3
+
     if os.environ.get("THEMIS_TEST_EMBEDDINGS"):
         deadline = monotonic() + 150
         while True:

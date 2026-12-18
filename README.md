@@ -22,7 +22,7 @@ URL-safe because Compose passes it in the connection URL. Open
 [readiness](http://localhost:8000/health/ready) use port 8000 by default.
 
 Compose waits for PostgreSQL, applies Alembic migrations, then starts the API,
-import worker, and frontend. PostgreSQL persists in a named volume. Run `docker compose down`
+import and documentation workers, and frontend. PostgreSQL persists in a named volume. Run `docker compose down`
 to stop the stack while retaining data. The included configuration binds ports
 to loopback and uses HTTP locally. Set `COOKIE_SECURE=true` if you run the
 frontend behind HTTPS.
@@ -72,6 +72,34 @@ Search combines lexical and vector ranks once the embedding worker publishes
 the snapshot's vectors. It continues using the lexical index while vectors
 are being built. The `/search` API reports which mode it used and accepts an
 explicit lexical mode for evaluation.
+
+## Ask about a snapshot
+
+Open **Browse source**, then **Ask about this snapshot**. A conversation stays
+pinned to that commit across refreshes. Each answer either links to lines
+in the indexed source or reports that the source does not establish an answer.
+
+The default uses verbatim source excerpts without an external model. To
+enable explanations, set `THEMIS_OPENAI_API_KEY` in the local, ignored
+`.env` file and rebuild the stack. Set `THEMIS_OPENAI_MODEL` to override
+`gpt-4.1-mini` with a model that supports structured outputs. This option
+sends the question and selected public source excerpts to OpenAI. Themis
+verifies quoted text against the snapshot and reviews claims against their
+quotes before displaying them.
+
+## Generate documentation
+
+Open **Generate documentation** from a completed snapshot and choose Developer,
+Product manager, or Tech lead. The documentation worker retrieves evidence for
+each section, writes the guide, and checks citations before publishing it.
+Completed guides show the indexed commit and offer a Markdown download that
+records the index generation, template version, and source links.
+
+Without a hosted model, guides contain audience-specific source excerpts and
+mark sections with insufficient evidence. With a model enabled, Themis sends
+selected source excerpts to the configured provider and checks the drafted
+claims. The database saves workflow progress so a restarted worker can resume
+from the last completed stage.
 
 ## Run checks
 
