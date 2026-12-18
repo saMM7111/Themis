@@ -13,6 +13,7 @@ INDEX_PROFILE = "treesitter-lexical-v1"
 MAX_CHUNK_LINES = 36
 MAX_CHUNK_CHARS = 3_500
 WORD = re.compile(r"[A-Za-z0-9]+")
+IDENTIFIER = re.compile(r"[a-z_][a-z_0-9]*")
 CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 DEFINITIONS = {
     "class_definition": "class",
@@ -165,6 +166,10 @@ def search_terms(value: str) -> list[str]:
         terms[word.lower()] = None
         terms.update((part.lower(), None) for part in CAMEL_BOUNDARY.split(word) if len(part) > 1)
     return list(terms)
+
+
+def identifier_terms(value: str) -> list[str]:
+    return IDENTIFIER.findall(value.lower())
 
 
 def search_text(path: str, chunk: Chunk) -> str:

@@ -13,7 +13,7 @@ def index_next() -> bool:
     with Session(get_engine()) as database, database.begin():
         snapshot_id = database.scalar(
             select(Snapshot.id).where(~indexed).order_by(Snapshot.id)
-            .limit(1).with_for_update(skip_locked=True)
+            .limit(1).with_for_update(skip_locked=True, key_share=True)
         )
         if snapshot_id is None:
             return False

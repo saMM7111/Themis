@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     database_url: str
     auth_secret: SecretStr = Field(repr=False)
     embedding_model_dir: Path | None = None
+    themis_openai_api_key: SecretStr | None = Field(default=None, repr=False)
+    themis_openai_model: str = "gpt-4.1-mini"
 
     @field_validator("auth_secret")
     @classmethod

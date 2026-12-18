@@ -21,7 +21,7 @@ def embed_next(model: EmbeddingModel) -> bool:
     with Session(get_engine()) as database, database.begin():
         index = database.scalar(
             select(IndexGeneration).where(~indexed).order_by(IndexGeneration.id)
-            .limit(1).with_for_update(skip_locked=True)
+            .limit(1).with_for_update(skip_locked=True, key_share=True)
         )
         if index is None:
             return False

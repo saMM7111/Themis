@@ -5,6 +5,12 @@ services:
     volumes:
       - ./.models/bge-small-en-v1.5:/models:ro
 
+  docs-worker:
+    environment:
+      EMBEDDING_MODEL_DIR: /models
+    volumes:
+      - ./.models/bge-small-en-v1.5:/models:ro
+
   embedder:
     build: ./backend
     command: ["python", "-m", "app.embedding_worker"]

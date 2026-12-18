@@ -2,7 +2,7 @@ name: themis
 
 x-backend: &backend
   build: ./backend
-  environment:
+  environment: &backend-environment
     DATABASE_URL: postgresql+psycopg://themis:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db/themis
     AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET in .env}
 
@@ -30,6 +30,10 @@ services:
 
   api:
     <<: *backend
+    environment:
+      <<: *backend-environment
+      THEMIS_OPENAI_API_KEY: ${THEMIS_OPENAI_API_KEY:-}
+      THEMIS_OPENAI_MODEL: ${THEMIS_OPENAI_MODEL:-gpt-4.1-mini}
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     depends_on:
@@ -45,6 +49,19 @@ services:
     <<: *backend
     command: ["python", "-m", "app.import_worker"]
     restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  docs-worker:
+    <<: *backend
+    command: ["python", "-m", "app.document_worker"]
+    restart: unless-stopped
+    environment:
+      <<: *backend-environment
+      THEMIS_OPENAI_API_KEY: ${THEMIS_OPENAI_API_KEY:-}
+      THEMIS_OPENAI_MODEL: ${THEMIS_OPENAI_MODEL:-gpt-4.1-mini}
+      LANGSMITH_TRACING: "false"
     depends_on:
       migrate:
         condition: service_completed_successfully
