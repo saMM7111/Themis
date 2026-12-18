@@ -78,6 +78,14 @@ export default async function RepositorySource({
     <main className="mx-auto grid max-w-7xl gap-6 p-6">
       <Link href="/workspace" className="text-link justify-self-start">Back to workspaces</Link>
       <h1 className="text-3xl font-semibold">Repository source</h1>
+      {snapshot && <Link className="text-link justify-self-start"
+        href={`/workspace/repository/${encodeURIComponent(id)}/chat?${new URLSearchParams({ snapshot })}`}>
+        Ask about this snapshot
+      </Link>}
+      {snapshot && <Link className="text-link justify-self-start"
+        href={`/workspace/repository/${encodeURIComponent(id)}/guides?${new URLSearchParams({ snapshot })}`}>
+        Generate documentation
+      </Link>}
       {inventory && (
         <section aria-labelledby="overview" className="grid gap-2 text-sm">
           <h2 id="overview" className="text-xl font-semibold">Snapshot overview</h2>
