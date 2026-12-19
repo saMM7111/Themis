@@ -7,7 +7,7 @@ from uuid import UUID
 import httpx
 from sqlalchemy import insert, select
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.db import get_engine
 from app.github_source import ArchiveContents, ImportErrorDetail, fetch_archive, resolve_commit
@@ -33,12 +33,17 @@ def now() -> datetime:
 
 
 def claim_next() -> Claim | None:
+    running = aliased(ImportJob)
+    has_running = select(running.id).where(
+        running.repository_id == ImportJob.repository_id, running.status.in_(RUNNING_IMPORT_STATES),
+    ).exists()
     with Session(get_engine()) as database, database.begin():
         job = database.scalar(
-            select(ImportJob).where(
-                (ImportJob.status == "queued")
+            select(ImportJob).join(Repository).where(
+                ((ImportJob.status == "queued") & ~has_running)
                 | (ImportJob.status.in_(RUNNING_IMPORT_STATES) & (ImportJob.lease_until < now()))
-            ).order_by(ImportJob.created_at, ImportJob.id).limit(1).with_for_update(skip_locked=True)
+            ).order_by(ImportJob.created_at, ImportJob.id).limit(1)
+            .with_for_update(of=(ImportJob, Repository), skip_locked=True)
         )
         if job is None:
             return None
