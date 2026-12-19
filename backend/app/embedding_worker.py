@@ -1,6 +1,9 @@
 import logging
+from hashlib import sha256
 from itertools import batched
+from struct import pack
 from time import sleep
+from uuid import UUID
 
 from sqlalchemy import insert, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -8,9 +11,28 @@ from sqlalchemy.orm import Session
 
 from app.db import get_engine
 from app.embeddings import EMBEDDING_PROFILE, EmbeddingModel, configured_model
-from app.models import CodeChunk, EmbeddingGeneration, IndexGeneration, PassageEmbedding, SourceFile
+from app.models import CodeChunk, EmbeddingGeneration, IndexGeneration, PassageEmbedding, Snapshot, SourceFile
 
 logger = logging.getLogger(__name__)
+
+
+def passage_fingerprint(tokens: list[int]) -> str:
+    return sha256(pack(f"!{len(tokens)}I", *tokens)).hexdigest()
+
+
+def stored_vectors(database: Session, repository_id: UUID, fingerprints: list[str]) -> dict:
+    return dict(database.execute(
+        select(PassageEmbedding.input_sha256, PassageEmbedding.vector).select_from(PassageEmbedding)
+        .join(EmbeddingGeneration, PassageEmbedding.generation_id == EmbeddingGeneration.id)
+        .join(IndexGeneration, EmbeddingGeneration.index_generation_id == IndexGeneration.id)
+        .join(Snapshot, IndexGeneration.snapshot_id == Snapshot.id)
+        .where(
+            PassageEmbedding.input_sha256.in_(fingerprints),
+            EmbeddingGeneration.profile == EMBEDDING_PROFILE,
+            Snapshot.repository_id == repository_id,
+        ).distinct(PassageEmbedding.input_sha256)
+        .order_by(PassageEmbedding.input_sha256, PassageEmbedding.generation_id, PassageEmbedding.ordinal)
+    ).all())
 
 
 def embed_next(model: EmbeddingModel) -> bool:
@@ -31,7 +53,10 @@ def embed_next(model: EmbeddingModel) -> bool:
         )):
             return False
 
-        generation = EmbeddingGeneration(index_generation_id=index.id, profile=EMBEDDING_PROFILE)
+        repository_id = database.scalar(select(Snapshot.repository_id).where(Snapshot.id == index.snapshot_id))
+        generation = EmbeddingGeneration(
+            index_generation_id=index.id, profile=EMBEDDING_PROFILE, reused_passage_count=0,
+        )
         database.add(generation)
         database.flush()
 
@@ -45,15 +70,23 @@ def embed_next(model: EmbeddingModel) -> bool:
             for ordinal, tokens in enumerate(model.passage_tokens(chunk.path, chunk.symbol, chunk.content))
         )
         for batch in batched(passages, 16):
-            vectors = model.encode_batch([parts[2] for parts in batch])
+            fingerprints = [passage_fingerprint(tokens) for _, _, tokens in batch]
+            vectors = stored_vectors(database, repository_id, fingerprints)
+            missing = {
+                fingerprint: tokens for fingerprint, (_, _, tokens) in zip(fingerprints, batch, strict=True)
+                if fingerprint not in vectors
+            }
+            if missing:
+                vectors.update(zip(missing, model.encode_batch(list(missing.values())), strict=True))
             database.execute(insert(PassageEmbedding), [
                 {
                     "generation_id": generation.id, "chunk_id": chunk_id,
-                    "ordinal": ordinal, "vector": vector,
+                    "ordinal": ordinal, "input_sha256": fingerprint, "vector": vectors[fingerprint],
                 }
-                for (chunk_id, ordinal, _), vector in zip(batch, vectors, strict=True)
+                for (chunk_id, ordinal, _), fingerprint in zip(batch, fingerprints, strict=True)
             ])
-        logger.info("Embedded index generation %s", index.id)
+            generation.reused_passage_count += len(batch) - len(missing)
+        logger.info("Embedded index generation %s, reused %s passages", index.id, generation.reused_passage_count)
     return True
 
 
