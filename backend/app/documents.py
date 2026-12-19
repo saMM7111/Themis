@@ -1,5 +1,6 @@
 import re
 from datetime import datetime
+from typing import Literal
 from urllib.parse import quote
 from uuid import UUID
 
@@ -14,8 +15,8 @@ from app.config import get_settings
 from app.db import Database
 from app.document_graph import AUDIENCES, LOCAL_MODEL, TEMPLATE, Audience, DocumentSection
 from app.generation import hosted_enabled
-from app.models import DocumentRun, IndexGeneration, Repository, Snapshot, Workspace
-from app.repositories import require_repository, require_snapshot
+from app.models import DocumentRun, IndexGeneration, Repository, Snapshot, SourceFile, Workspace
+from app.repositories import newest_snapshot, require_repository, require_snapshot
 
 router = APIRouter(tags=["documentation"])
 
@@ -28,6 +29,7 @@ class DocumentInput(BaseModel):
 
 class DocumentSummary(BaseModel):
     id: UUID
+    repository_id: UUID
     snapshot_id: UUID
     index_generation_id: UUID
     commit_sha: str
@@ -41,13 +43,46 @@ class DocumentSummary(BaseModel):
     completed_at: datetime | None
 
 
+class DocumentFreshness(BaseModel):
+    status: Literal["current", "unchanged", "stale", "unknown"]
+    latest_snapshot_id: UUID
+    latest_commit_sha: str
+    changed_paths: list[str]
+    missing_paths: list[str]
+
+
 class DocumentView(DocumentSummary):
     sections: list[DocumentSection] | None
+    freshness: DocumentFreshness | None = None
+
+
+def document_freshness(
+    database: Database, snapshot: Snapshot, sections: list[DocumentSection],
+) -> DocumentFreshness:
+    latest = newest_snapshot(database, snapshot.repository_id, indexed=True) or snapshot
+    metadata = {"latest_snapshot_id": latest.id, "latest_commit_sha": latest.commit_sha}
+    if latest.id == snapshot.id:
+        return DocumentFreshness(status="current", changed_paths=[], missing_paths=[], **metadata)
+
+    paths = {claim.citation.path for section in sections for claim in section.claims}
+    hashes: dict[UUID, dict[str, str]] = {snapshot.id: {}, latest.id: {}}
+    for reference, path, digest in database.execute(select(
+        SourceFile.snapshot_id, SourceFile.path, SourceFile.sha256,
+    ).where(SourceFile.snapshot_id.in_(hashes), SourceFile.path.in_(paths))):
+        hashes[reference][path] = digest
+    prior, current = hashes[snapshot.id], hashes[latest.id]
+    missing = sorted(prior.keys() - current.keys())
+    changed = sorted(path for path in prior.keys() & current.keys() if prior[path] != current[path])
+    if missing or changed:
+        status = "stale"
+    else:
+        status = "unchanged" if paths and paths == prior.keys() else "unknown"
+    return DocumentFreshness(status=status, changed_paths=changed, missing_paths=missing, **metadata)
 
 
 def summary(row: DocumentRun, snapshot: Snapshot) -> DocumentSummary:
     return DocumentSummary(
-        id=row.id, snapshot_id=snapshot.id, commit_sha=snapshot.commit_sha,
+        id=row.id, repository_id=snapshot.repository_id, snapshot_id=snapshot.id, commit_sha=snapshot.commit_sha,
         index_generation_id=row.index_generation_id,
         audience=row.audience, template_version=row.template_version, model=row.model,
         status=row.status, stage=row.stage, error=row.error, created_at=row.created_at,
@@ -98,19 +133,28 @@ def queue_document(
 @router.get("/repositories/{repository_id}/documents", response_model=list[DocumentSummary])
 def list_documents(
     repository_id: UUID, user: SignedInUser, database: Database,
-    snapshot_id: UUID | None = None, offset: int = Query(0, ge=0),
+    snapshot_id: UUID | None = None, offset: int = Query(0, ge=0), include_history: bool = False,
 ) -> list[DocumentSummary]:
     repository = require_repository(database, repository_id, user.id)
     snapshot = require_snapshot(database, repository.id, snapshot_id)
-    rows = database.scalars(select(DocumentRun).where(DocumentRun.snapshot_id == snapshot.id)
-        .order_by(DocumentRun.created_at.desc(), DocumentRun.id.desc()).offset(offset).limit(30))
-    return [summary(row, snapshot) for row in rows]
+    statement = select(DocumentRun, Snapshot).join(Snapshot).where(
+        Snapshot.repository_id == repository.id,
+    )
+    if not include_history:
+        statement = statement.where(Snapshot.id == snapshot.id)
+    rows = database.execute(statement.order_by(
+        DocumentRun.created_at.desc(), DocumentRun.id.desc(),
+    ).offset(offset).limit(30))
+    return [summary(row, document_snapshot) for row, document_snapshot in rows]
 
 
 @router.get("/documents/{document_id}", response_model=DocumentView)
 def read_document(document_id: UUID, user: SignedInUser, database: Database) -> DocumentView:
     row, snapshot, _ = owned_document(database, document_id, user.id)
-    return DocumentView(**summary(row, snapshot).model_dump(), sections=row.sections)
+    document = DocumentView(**summary(row, snapshot).model_dump(), sections=row.sections)
+    if document.sections is not None:
+        document.freshness = document_freshness(database, snapshot, document.sections)
+    return document
 
 
 def escape_markdown(value: str) -> str:

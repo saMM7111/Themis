@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useActionState, useEffect } from "react";
-import { importRepository, refreshRepository } from "./repository-actions";
+import { importRepository, refreshRepository, removeRepository } from "./repository-actions";
 
 export function ImportRepositoryForm({ workspace }: { workspace: string }) {
   const [error, action, pending] = useActionState(importRepository, null);
@@ -49,4 +49,21 @@ export function ImportProgress() {
   }, [router]);
 
   return null;
+}
+
+export function RemoveRepositoryForm({ repository, slug }: { repository: string; slug: string }) {
+  const [error, action, pending] = useActionState(removeRepository, null);
+  return (
+    <form action={action} onSubmit={(event) => {
+      if (!window.confirm(`Remove ${slug} and its imported source, conversations, and guides from Themis?`)) {
+        event.preventDefault();
+      }
+    }}>
+      <input type="hidden" name="repository" value={repository} />
+      {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+      <button className="text-sm text-red-300 underline underline-offset-4 disabled:opacity-60" disabled={pending}>
+        {pending ? "Removing…" : "Remove from Themis"}
+      </button>
+    </form>
+  );
 }

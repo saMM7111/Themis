@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { api } from "../api-client";
-import { ImportProgress, ImportRepositoryForm, RefreshRepositoryForm } from "./repository-forms";
+import { ImportProgress, ImportRepositoryForm, RefreshRepositoryForm, RemoveRepositoryForm } from "./repository-forms";
 
 type Repository = {
   id: string;
   slug: string;
   branch: string;
+  indexing: boolean;
   job: {
     status: string;
     branch: string | null;
@@ -30,7 +31,8 @@ const jobStatus: Record<string, string> = {
   failed: "Import failed",
 };
 
-const isPending = ({ job }: Repository) => !["completed", "failed"].includes(job.status);
+const isPending = ({ job, indexing }: Repository) =>
+  indexing || !["completed", "failed"].includes(job.status);
 
 export async function Repositories({
   workspace, token, offset,
@@ -60,6 +62,7 @@ export async function Repositories({
                 <p className="muted break-all text-sm">{item.job.branch || item.branch || "Default branch"}</p>
               </div>
               <p className="text-sm" aria-live="polite">{jobStatus[item.job.status] ?? item.job.status}</p>
+              {item.indexing && <p className="muted text-sm">Indexing the latest import…</p>}
               {item.job.error && <p className="text-sm text-red-300">{item.job.error}</p>}
               {item.active_snapshot && (
                 <div className="grid gap-1 text-sm">
@@ -79,6 +82,7 @@ export async function Repositories({
                 </div>
               )}
               {!isPending(item) && <RefreshRepositoryForm repository={item.id} />}
+              <RemoveRepositoryForm repository={item.id} slug={item.slug} />
             </li>
           ))}
         </ul>

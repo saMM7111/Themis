@@ -1,15 +1,16 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import case, func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.auth import SignedInUser
+from app.chunking import INDEX_PROFILE
 from app.db import Database
 from app.github_source import branch_name, repository_slug
-from app.models import PENDING_IMPORT_STATES, ImportJob, Repository, Snapshot, SourceFile, Workspace
+from app.models import PENDING_IMPORT_STATES, ImportJob, IndexGeneration, Repository, Snapshot, SourceFile, Workspace
 
 router = APIRouter(tags=["repositories"])
 
@@ -56,6 +57,7 @@ class RepositoryView(BaseModel):
     branch: str
     job: JobView
     active_snapshot: SnapshotView | None
+    indexing: bool
 
 
 class FileView(BaseModel):
@@ -110,18 +112,30 @@ def job_query(repository_id: UUID):
     )
 
 
-def active_snapshot(database: Database, repository_id: UUID) -> Snapshot | None:
-    job = database.scalar(job_query(repository_id).where(ImportJob.status == "completed").limit(1))
+def newest_snapshot(database: Database, repository_id: UUID, *, indexed: bool = False) -> Snapshot | None:
+    statement = job_query(repository_id).where(ImportJob.status == "completed")
+    if indexed:
+        statement = statement.where(select(IndexGeneration.id).where(
+            IndexGeneration.snapshot_id == ImportJob.snapshot_id, IndexGeneration.profile == INDEX_PROFILE,
+        ).exists())
+    job = database.scalar(statement.limit(1))
     return database.get(Snapshot, job.snapshot_id) if job and job.snapshot_id else None
+
+
+def active_snapshot(database: Database, repository_id: UUID) -> Snapshot | None:
+    return newest_snapshot(database, repository_id, indexed=True) or newest_snapshot(database, repository_id)
 
 
 def latest_view(database: Database, repository: Repository, job: ImportJob | None = None) -> RepositoryView:
     latest = job or database.scalars(job_query(repository.id).limit(1)).one()
-    snapshot = active_snapshot(database, repository.id)
+    imported = newest_snapshot(database, repository.id)
+    indexed = newest_snapshot(database, repository.id, indexed=True) if imported else None
+    snapshot = indexed or imported
     return RepositoryView(
         id=repository.id, slug=repository.slug, branch=repository.branch,
         job=JobView.model_validate(latest),
         active_snapshot=SnapshotView.model_validate(snapshot) if snapshot else None,
+        indexing=bool(imported and (indexed is None or indexed.id != imported.id)),
     )
 
 
@@ -171,6 +185,14 @@ def refresh_repository(repository_id: UUID, user: SignedInUser, database: Databa
     database.commit()
     database.refresh(job)
     return job
+
+
+@router.delete("/repositories/{repository_id}", status_code=204)
+def delete_repository(repository_id: UUID, user: SignedInUser, database: Database) -> Response:
+    repository = require_repository(database, repository_id, user.id, lock=True)
+    database.delete(repository)
+    database.commit()
+    return Response(status_code=204)
 
 
 @router.get("/jobs/{job_id}", response_model=JobView)
