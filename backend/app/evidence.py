@@ -13,7 +13,7 @@ from app.search import SearchHit
 STOP_WORDS = set(
     "how what where when does did are the a an for in to is on and of can which it this that "
     "works work has have do happens explain tell show me please with repository code function "
-    "could would will its describe handling handle".split()
+    "could would will its describe handling handle whether during soon must checks".split()
 )
 INSUFFICIENT = "The indexed source does not establish an answer to this question."
 EVIDENCE_RULES = (
@@ -139,16 +139,18 @@ def local_answer(question: str, hits: list[SearchHit], commit: str) -> Answer:
     if not terms:
         return Answer(mode="source", claims=[], limitations=[INSUFFICIENT])
 
+    matching = [
+        (hit, question_terms(f"{hit.symbol or ''} {hit.content}") & terms) for hit in hits
+    ]
+    candidates = [(hit, match) for hit, match in matching if len(match) >= min(2, len(terms))][:3]
+    covered = set().union(*(match for _, match in candidates))
+    if len(covered) * 2 < len(terms):
+        return Answer(mode="source", claims=[], limitations=[INSUFFICIENT])
     claims = []
-    for hit in hits:
-        match = question_terms(f"{hit.symbol or ''} {hit.content}") & terms
-        if len(match) < max(1, (2 * len(terms) + 2) // 3):
-            continue
+    for hit, _ in candidates:
         if citation := cite(hit, commit, hit.content):
             label = f"Source for {hit.symbol}" if hit.symbol else f"Relevant excerpt from {hit.path}"
             claims.append(SupportedClaim(text=label, citation=citation))
-        if len(claims) >= 3:
-            break
     return Answer(mode="source", claims=claims, limitations=[
         "Source excerpts are shown without an AI explanation." if claims else INSUFFICIENT,
     ])

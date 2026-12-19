@@ -35,6 +35,19 @@ resolves the branch to a commit before downloading source. The workspace shows
 progress, file counts, and a source browser pinned to the completed snapshot.
 Use **Refresh import** to resolve the branch again or retry a failed import.
 
+When a new commit is imported, the previous searchable snapshot stays active
+until the replacement index is ready. The indexer reuses chunks for files
+whose path, language, and content hash match a compatible previous snapshot.
+The embedding worker reuses vectors within the same repository and model
+profile when the actual token sequence matches. The first refresh may
+recompute vectors created before token fingerprints were recorded.
+
+To refresh automatically, configure a [GitHub push webhook](https://docs.github.com/en/webhooks/using-webhooks/creating-webhooks) with JSON payloads
+at `/webhooks/github` on your deployed API. Set `THEMIS_GITHUB_WEBHOOK_SECRET`
+to the same random secret in Themis and GitHub. The service validates signed
+deliveries, accepts pushes to watched public branches, and queues at most one
+follow-up import per repository while another import runs.
+
 The worker uses the PostgreSQL job table as its durable queue. Snapshot
 publication and job completion share a transaction, so a failed refresh
 leaves the previous published snapshot available. Imports use GitHub's
@@ -94,6 +107,12 @@ Product manager, or Tech lead. The documentation worker retrieves evidence for
 each section, writes the guide, and checks citations before publishing it.
 Completed guides show the indexed commit and offer a Markdown download that
 records the index generation, template version, and source links.
+A repository's guide history keeps earlier versions available. The guide view
+flags sections whose cited files changed or disappeared in the active
+snapshot. Historic citations and exports still point to the original commit.
+
+**Remove from Themis** deletes that repository's imported source, indexes,
+conversations, and guides from the workspace.
 
 Without a hosted model, guides contain audience-specific source excerpts and
 mark sections with insufficient evidence. With a model enabled, Themis sends
@@ -116,6 +135,24 @@ npm --prefix apps/web run build
 Set `THEMIS_TEST_GITHUB=1` alongside `THEMIS_TEST_API_URL` to exercise a public
 GitHub import in the disposable stack. The worker needs outbound HTTPS to
 `api.github.com` and `codeload.github.com` for this check.
+
+### Measure retrieval and citations
+
+Use `python -m evals.run --help` for the benchmark runner. Give it a JSON
+question set, a repository ID, a snapshot ID, and a repository-owner token
+via `THEMIS_EVAL_TOKEN`. The JSON report includes Recall@k, mean reciprocal
+rank, p95 retrieval latency, and the retrieval mode the API actually used.
+Add `--qa` to measure citation coverage and unanswerable-question abstention.
+That option creates one conversation per test question and uses the app's
+normal answer settings. `--mode` selects how the search benchmark retrieves
+evidence.
+
+The deterministic refresh checks in `tests/integration/test_refresh.py`
+require `THEMIS_TEST_DATABASE_URL` for a dedicated, migrated PostgreSQL test
+database with background workers stopped. Set `THEMIS_TEST_INTERNAL_API_URL`
+to the API for that database to exercise guide history and cleanup over HTTP.
+Webhook tests also need the same test secret in `THEMIS_TEST_WEBHOOK_SECRET`
+and the API's `THEMIS_GITHUB_WEBHOOK_SECRET`.
 
 Integration tests register accounts, so point `THEMIS_TEST_API_URL` at a disposable
 stack. For example, in PowerShell with `.env` already configured, use a separate

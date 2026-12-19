@@ -170,6 +170,8 @@ def test_public_repository_import_is_immutable_and_owner_scoped(client):
         guides[audience] = [part["title"] for part in guide["sections"]]
         assert any(part["claims"] for part in guide["sections"])
         assert guide["commit_sha"] == job["commit_sha"]
+        assert guide["freshness"]["status"] == "current"
+        assert guide["freshness"]["latest_snapshot_id"] == snapshot_id
         exported = client.get(f"{guide_path}/export", headers=owner)
         assert exported.is_success, exported.text
         assert exported.headers["content-type"].startswith("text/markdown")
@@ -177,6 +179,9 @@ def test_public_repository_import_is_immutable_and_owner_scoped(client):
         assert f"/blob/{job['commit_sha']}/" in exported.text
         assert client.get(f"{guide_path}/export", headers=outsider).status_code == 404
     assert len({tuple(titles) for titles in guides.values()}) == 3
+    history = client.get(docs, params={"include_history": "true"}, headers=owner)
+    assert history.is_success, history.text
+    assert {item["audience"] for item in history.json()} == guides.keys()
 
     if os.environ.get("THEMIS_TEST_EMBEDDINGS"):
         deadline = monotonic() + 150
