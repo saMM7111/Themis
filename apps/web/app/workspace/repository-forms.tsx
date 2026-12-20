@@ -11,7 +11,7 @@ export function ImportRepositoryForm({ workspace }: { workspace: string }) {
     <form action={action} className="grid max-w-xl gap-3">
       <input type="hidden" name="workspace" value={workspace} />
       <label className="field">
-        Public GitHub repository
+        GitHub repository
         <input name="repository" placeholder="owner/repo or GitHub URL" maxLength={200} required />
       </label>
       <label className="field">

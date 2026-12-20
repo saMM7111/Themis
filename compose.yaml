@@ -6,6 +6,9 @@ x-backend: &backend
     DATABASE_URL: postgresql+psycopg://themis:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db/themis
     AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET in .env}
 
+x-github-bindings: &github-bindings
+  THEMIS_GITHUB_BINDINGS: ${THEMIS_GITHUB_BINDINGS:-[]}
+
 services:
   db:
     image: pgvector/pgvector:0.8.2-pg17
@@ -31,7 +34,7 @@ services:
   api:
     <<: *backend
     environment:
-      <<: *backend-environment
+      <<: [*backend-environment, *github-bindings]
       THEMIS_OPENAI_API_KEY: ${THEMIS_OPENAI_API_KEY:-}
       THEMIS_OPENAI_MODEL: ${THEMIS_OPENAI_MODEL:-gpt-4.1-mini}
       THEMIS_GITHUB_WEBHOOK_SECRET: ${THEMIS_GITHUB_WEBHOOK_SECRET:-}
@@ -50,6 +53,8 @@ services:
     <<: *backend
     command: ["python", "-m", "app.import_worker"]
     restart: unless-stopped
+    environment:
+      <<: [*backend-environment, *github-bindings]
     depends_on:
       migrate:
         condition: service_completed_successfully

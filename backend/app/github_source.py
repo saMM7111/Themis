@@ -73,7 +73,7 @@ def repository_slug(value: str) -> str:
         slug = slug[len("https://github.com/"):].removesuffix("/").removesuffix(".git")
     match = REPOSITORY.fullmatch(slug)
     if not match or match[2] in {".", ".."}:
-        raise ValueError("Enter a public GitHub repository as owner/repo or an HTTPS GitHub URL")
+        raise ValueError("Enter a GitHub repository as owner/repo or an HTTPS GitHub URL")
     return slug.lower()
 
 
@@ -91,12 +91,18 @@ def branch_name(value: str) -> str:
     return branch
 
 
-def download(client: httpx.Client, url: str, destination: BinaryIO, limit: int) -> None:
+def download(
+    client: httpx.Client, url: str, destination: BinaryIO, limit: int,
+    *, headers: dict[str, str] | None = None,
+) -> None:
     deadline = monotonic() + 60
     try:
-        with client.stream("GET", url, headers={"Accept-Encoding": "identity"}) as response:
+        with client.stream(
+            "GET", url, headers={"Accept-Encoding": "identity", **(headers or {})},
+            follow_redirects=False,
+        ) as response:
             if response.status_code == 404:
-                raise ImportErrorDetail("Public repository, branch, or commit not found")
+                raise ImportErrorDetail("GitHub repository, branch, or commit not found")
             if response.status_code in {403, 429}:
                 raise ImportErrorDetail("GitHub denied or rate-limited the request. Retry later.")
             if response.status_code != 200:
@@ -114,9 +120,9 @@ def download(client: httpx.Client, url: str, destination: BinaryIO, limit: int) 
     destination.seek(0)
 
 
-def github_json(client: httpx.Client, path: str) -> dict:
+def github_json(client: httpx.Client, path: str, *, headers: dict[str, str] | None = None) -> dict:
     with TemporaryFile() as response:
-        download(client, f"https://api.github.com{path}", response, 1_000_000)
+        download(client, f"https://api.github.com{path}", response, 1_000_000, headers=headers)
         try:
             data = json.load(response)
         except (ValueError, UnicodeError):
@@ -126,9 +132,13 @@ def github_json(client: httpx.Client, path: str) -> dict:
     return data
 
 
-def resolve_commit(client: httpx.Client, slug: str, branch: str) -> tuple[str, str]:
+def resolve_commit(
+    client: httpx.Client, slug: str, branch: str, *, headers: dict[str, str] | None = None,
+    repository: dict | None = None,
+) -> tuple[str, str]:
     if not branch:
-        repository = github_json(client, f"/repos/{slug}")
+        if repository is None:
+            repository = github_json(client, f"/repos/{slug}", headers=headers)
         branch = repository.get("default_branch")
         if not isinstance(branch, str) or not branch:
             raise ImportErrorDetail("The repository has no default branch")
@@ -137,7 +147,7 @@ def resolve_commit(client: httpx.Client, slug: str, branch: str) -> tuple[str, s
                 raise ValueError
         except ValueError:
             raise ImportErrorDetail("GitHub returned an invalid default branch") from None
-    ref = github_json(client, f"/repos/{slug}/git/ref/heads/{quote(branch)}").get("object")
+    ref = github_json(client, f"/repos/{slug}/git/ref/heads/{quote(branch)}", headers=headers).get("object")
     commit = ref.get("sha") if isinstance(ref, dict) and ref.get("type") == "commit" else None
     if not isinstance(commit, str) or not SHA.fullmatch(commit):
         raise ImportErrorDetail("GitHub did not resolve the branch to a commit")

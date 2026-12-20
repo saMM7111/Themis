@@ -7,11 +7,13 @@ type Repository = {
   slug: string;
   branch: string;
   indexing: boolean;
+  private: boolean;
+  access_blocked: boolean;
   job: {
     status: string;
     branch: string | null;
     error: string | null;
-  };
+  } | null;
   active_snapshot: {
     id: string;
     commit_sha: string;
@@ -32,7 +34,7 @@ const jobStatus: Record<string, string> = {
 };
 
 const isPending = ({ job, indexing }: Repository) =>
-  indexing || !["completed", "failed"].includes(job.status);
+  indexing || (job !== null && !["completed", "failed"].includes(job.status));
 
 export async function Repositories({
   workspace, token, offset,
@@ -59,11 +61,16 @@ export async function Repositories({
             <li key={item.id} className="panel grid gap-3">
               <div>
                 <h3 className="break-all text-lg font-semibold">{item.slug}</h3>
-                <p className="muted break-all text-sm">{item.job.branch || item.branch || "Default branch"}</p>
+                <p className="muted break-all text-sm">
+                  {item.private && "GitHub App · "}{item.job?.branch || item.branch || "Default branch"}
+                </p>
               </div>
-              <p className="text-sm" aria-live="polite">{jobStatus[item.job.status] ?? item.job.status}</p>
+              <p className="text-sm" aria-live="polite">
+                {item.access_blocked ? "GitHub App access unavailable"
+                  : item.job && (jobStatus[item.job.status] ?? item.job.status)}
+              </p>
               {item.indexing && <p className="muted text-sm">Indexing the latest import…</p>}
-              {item.job.error && <p className="text-sm text-red-300">{item.job.error}</p>}
+              {item.job?.error && <p className="text-sm text-red-300">{item.job.error}</p>}
               {item.active_snapshot && (
                 <div className="grid gap-1 text-sm">
                   <p className="muted">
@@ -81,7 +88,7 @@ export async function Repositories({
                   </Link>
                 </div>
               )}
-              {!isPending(item) && <RefreshRepositoryForm repository={item.id} />}
+              {!item.access_blocked && !isPending(item) && <RefreshRepositoryForm repository={item.id} />}
               <RemoveRepositoryForm repository={item.id} slug={item.slug} />
             </li>
           ))}

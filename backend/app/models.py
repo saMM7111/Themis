@@ -2,7 +2,7 @@ from datetime import datetime
 from uuid import UUID, uuid4
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Computed, DateTime, ForeignKey, Index, String, Text, UniqueConstraint, func
+from sqlalchemy import BigInteger, CheckConstraint, Computed, DateTime, ForeignKey, Index, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -34,12 +34,19 @@ class Workspace(Base):
 
 class Repository(Base):
     __tablename__ = "repositories"
-    __table_args__ = (UniqueConstraint("workspace_id", "slug", "branch"),)
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "slug", "branch"),
+        CheckConstraint("(github_installation_id IS NULL) = (github_repository_id IS NULL)",
+                        name="ck_repositories_github_binding"),
+        Index("ix_repositories_github_installation", "github_installation_id", "github_repository_id"),
+    )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
     slug: Mapped[str] = mapped_column(String(140))
     branch: Mapped[str] = mapped_column(String(255))
+    github_installation_id: Mapped[int | None] = mapped_column(BigInteger)
+    github_repository_id: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class Snapshot(Base):
@@ -201,3 +208,11 @@ class WebhookEvent(Base):
     delivery_id: Mapped[UUID] = mapped_column(primary_key=True)
     event: Mapped[str] = mapped_column(String(40))
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class GitHubRevocation(Base):
+    __tablename__ = "github_revocations"
+
+    installation_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    repository_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    revoked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

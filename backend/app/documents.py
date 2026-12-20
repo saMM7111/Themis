@@ -15,6 +15,7 @@ from app.config import get_settings
 from app.db import Database
 from app.document_graph import AUDIENCES, LOCAL_MODEL, TEMPLATE, Audience, DocumentSection
 from app.generation import hosted_enabled
+from app.github_app import repository_accessible
 from app.models import DocumentRun, IndexGeneration, Repository, Snapshot, SourceFile, Workspace
 from app.repositories import newest_snapshot, require_repository, require_snapshot
 
@@ -98,7 +99,7 @@ def owned_document(database: Database, identity: UUID, user_id: UUID):
         .join(Workspace, Repository.workspace_id == Workspace.id)
         .where(DocumentRun.id == identity, Workspace.owner_id == user_id)
     ).one_or_none()
-    if row is None:
+    if row is None or not repository_accessible(database, row[2]):
         raise HTTPException(404, "Document not found")
     return row
 
@@ -118,7 +119,9 @@ def queue_document(
     database.execute(insert(DocumentRun).values(
         snapshot_id=snapshot.id, index_generation_id=generation,
         request_id=request.request_id, audience=request.audience,
-        template_version=TEMPLATE, model=get_settings().themis_openai_model if hosted_enabled() else LOCAL_MODEL,
+        template_version=TEMPLATE,
+        model=(get_settings().themis_openai_model
+               if repository.github_installation_id is None and hosted_enabled() else LOCAL_MODEL),
     ).on_conflict_do_nothing(index_elements=["snapshot_id", "request_id"]))
     row = database.scalars(select(DocumentRun).where(
         DocumentRun.snapshot_id == snapshot.id, DocumentRun.request_id == request.request_id,

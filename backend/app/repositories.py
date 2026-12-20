@@ -8,7 +8,9 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.auth import SignedInUser
 from app.chunking import INDEX_PROFILE
+from app.config import get_settings
 from app.db import Database
+from app.github_app import repository_accessible, workspace_binding
 from app.github_source import branch_name, repository_slug
 from app.models import PENDING_IMPORT_STATES, ImportJob, IndexGeneration, Repository, Snapshot, SourceFile, Workspace
 
@@ -55,9 +57,11 @@ class RepositoryView(BaseModel):
     id: UUID
     slug: str
     branch: str
-    job: JobView
+    job: JobView | None
     active_snapshot: SnapshotView | None
     indexing: bool
+    private: bool
+    access_blocked: bool
 
 
 class FileView(BaseModel):
@@ -93,7 +97,8 @@ def require_workspace(database: Database, workspace_id: UUID, user_id: UUID) -> 
 
 
 def require_repository(
-    database: Database, repository_id: UUID, user_id: UUID, *, lock: bool = False
+    database: Database, repository_id: UUID, user_id: UUID, *, lock: bool = False,
+    for_removal: bool = False,
 ) -> Repository:
     statement = select(Repository).join(Workspace).where(
         Repository.id == repository_id, Workspace.owner_id == user_id
@@ -101,7 +106,7 @@ def require_repository(
     if lock:
         statement = statement.with_for_update(of=Repository)
     repository = database.scalar(statement)
-    if repository is None:
+    if repository is None or (not for_removal and not repository_accessible(database, repository)):
         raise HTTPException(404, "Repository not found")
     return repository
 
@@ -127,6 +132,12 @@ def active_snapshot(database: Database, repository_id: UUID) -> Snapshot | None:
 
 
 def latest_view(database: Database, repository: Repository, job: ImportJob | None = None) -> RepositoryView:
+    private = repository.github_installation_id is not None
+    if not repository_accessible(database, repository):
+        return RepositoryView(
+            id=repository.id, slug=repository.slug, branch=repository.branch, job=None,
+            active_snapshot=None, indexing=False, private=private, access_blocked=True,
+        )
     latest = job or database.scalars(job_query(repository.id).limit(1)).one()
     imported = newest_snapshot(database, repository.id)
     indexed = newest_snapshot(database, repository.id, indexed=True) if imported else None
@@ -136,6 +147,7 @@ def latest_view(database: Database, repository: Repository, job: ImportJob | Non
         job=JobView.model_validate(latest),
         active_snapshot=SnapshotView.model_validate(snapshot) if snapshot else None,
         indexing=bool(imported and (indexed is None or indexed.id != imported.id)),
+        private=private, access_blocked=False,
     )
 
 
@@ -144,8 +156,15 @@ def register_repository(
     workspace_id: UUID, request: RepositoryInput, user: SignedInUser, database: Database
 ) -> RepositoryView:
     require_workspace(database, workspace_id, user.id)
+    binding = workspace_binding(workspace_id, request.repository)
+    if binding and get_settings().themis_github_webhook_secret is None:
+        raise HTTPException(503, "GitHub App imports require webhook verification to be configured")
     inserted_id = database.scalar(
-        insert(Repository).values(workspace_id=workspace_id, slug=request.repository, branch=request.branch)
+        insert(Repository).values(
+            workspace_id=workspace_id, slug=request.repository, branch=request.branch,
+            github_installation_id=binding.installation_id if binding else None,
+            github_repository_id=binding.repository_id if binding else None,
+        )
         .on_conflict_do_nothing(index_elements=["workspace_id", "slug", "branch"])
         .returning(Repository.id)
     )
@@ -154,6 +173,8 @@ def register_repository(
         Repository.slug == request.repository,
         Repository.branch == request.branch,
     )).one()
+    if binding and repository.github_installation_id is None:
+        raise HTTPException(409, "This repository is already registered without a GitHub App binding")
     if inserted_id is not None:
         database.add(ImportJob(repository_id=inserted_id))
         database.flush()
@@ -189,7 +210,7 @@ def refresh_repository(repository_id: UUID, user: SignedInUser, database: Databa
 
 @router.delete("/repositories/{repository_id}", status_code=204)
 def delete_repository(repository_id: UUID, user: SignedInUser, database: Database) -> Response:
-    repository = require_repository(database, repository_id, user.id, lock=True)
+    repository = require_repository(database, repository_id, user.id, lock=True, for_removal=True)
     database.delete(repository)
     database.commit()
     return Response(status_code=204)
@@ -201,6 +222,8 @@ def read_job(job_id: UUID, user: SignedInUser, database: Database) -> ImportJob:
         ImportJob.id == job_id, Workspace.owner_id == user.id
     ))
     if job is None:
+        raise HTTPException(404, "Job not found")
+    if not repository_accessible(database, database.get(Repository, job.repository_id)):
         raise HTTPException(404, "Job not found")
     return job
 

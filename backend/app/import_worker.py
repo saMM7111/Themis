@@ -10,6 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, aliased
 
 from app.db import get_engine
+from app.github_app import installation_headers, private_archive, repository_accessible, repository_metadata, workspace_binding
 from app.github_source import ArchiveContents, ImportErrorDetail, fetch_archive, resolve_commit
 from app.index_worker import index_next
 from app.models import RUNNING_IMPORT_STATES, ImportJob, Repository, Snapshot, SourceFile
@@ -81,7 +82,10 @@ def complete(job: ImportJob, snapshot: Snapshot) -> None:
     job.error = None
 
 
-def prepare_fetch(client: httpx.Client, claim: Claim) -> str | None:
+def prepare_fetch(
+    client: httpx.Client, claim: Claim, *, headers: dict[str, str] | None = None,
+    metadata: dict | None = None,
+) -> str | None:
     with Session(get_engine()) as database:
         job = database.get(ImportJob, claim.job_id)
         if job is None:
@@ -89,12 +93,16 @@ def prepare_fetch(client: httpx.Client, claim: Claim) -> str | None:
         branch, commit = job.branch, job.commit_sha
 
     if branch is None or commit is None:
-        branch, commit = resolve_commit(client, claim.slug, claim.requested_branch)
+        branch, commit = resolve_commit(
+            client, claim.slug, claim.requested_branch, headers=headers, repository=metadata,
+        )
 
     with Session(get_engine()) as database, database.begin():
         job = leased_job(database, claim)
         if job is None:
             return None
+        if not repository_accessible(database, database.get(Repository, claim.repository_id)):
+            raise ImportErrorDetail("GitHub App access has been revoked for this repository")
         job.branch, job.commit_sha = branch, commit
         snapshot = known_snapshot(database, job)
         if snapshot is not None:
@@ -117,6 +125,8 @@ def publish(claim: Claim, contents: ArchiveContents) -> None:
         job = leased_job(database, claim)
         if job is None:
             return
+        if not repository_accessible(database, database.get(Repository, claim.repository_id)):
+            raise ImportErrorDetail("GitHub App access has been revoked for this repository")
         snapshot = Snapshot(
             repository_id=job.repository_id,
             commit_sha=job.commit_sha,
@@ -153,9 +163,21 @@ def fail(claim: Claim, message: str) -> None:
 
 def run_import(client: httpx.Client, claim: Claim) -> None:
     try:
-        commit = prepare_fetch(client, claim)
+        with Session(get_engine()) as database:
+            repository = database.get(Repository, claim.repository_id)
+            if repository is None:
+                return
+            if not repository_accessible(database, repository):
+                raise ImportErrorDetail("GitHub App access has been revoked for this repository")
+            binding = (workspace_binding(repository.workspace_id, repository.slug)
+                       if repository.github_installation_id else None)
+        headers = installation_headers(client, binding) if binding else None
+        metadata = repository_metadata(client, binding, headers) if headers else None
+        commit = prepare_fetch(client, claim, headers=headers, metadata=metadata)
         if commit is not None:
-            publish(claim, fetch_archive(client, claim.slug, commit))
+            contents = (private_archive(client, claim.slug, commit, headers)
+                        if headers else fetch_archive(client, claim.slug, commit))
+            publish(claim, contents)
     except ImportErrorDetail as error:
         fail(claim, str(error))
     except SQLAlchemyError:
@@ -167,6 +189,7 @@ def run_import(client: httpx.Client, claim: Claim) -> None:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     with httpx.Client(timeout=10, headers={"User-Agent": "Themis repository importer"}) as client:
         while True:
             try:

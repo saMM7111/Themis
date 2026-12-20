@@ -14,6 +14,7 @@ from app.evidence import (
     local_answer, review_support, validate_draft,
 )
 from app.generation import GenerationUnavailable, hosted_enabled, structured_response
+from app.github_app import repository_accessible
 from app.models import Conversation, ConversationTurn, Repository, Snapshot, Workspace
 from app.repositories import require_repository, require_snapshot
 from app.search import search_snapshot
@@ -70,17 +71,20 @@ def turn_view(turn: ConversationTurn) -> TurnView:
 
 def owned_conversation(
     database: Database, identity: UUID, user_id: UUID, *, lock: bool = False,
-) -> tuple[Conversation, Snapshot]:
+) -> tuple[Conversation, Snapshot, Repository]:
     statement = (
-        select(Conversation, Snapshot).join(Snapshot).join(Repository).join(Workspace)
+        select(Conversation, Snapshot, Repository).select_from(Conversation)
+        .join(Snapshot, Conversation.snapshot_id == Snapshot.id)
+        .join(Repository, Snapshot.repository_id == Repository.id)
+        .join(Workspace, Repository.workspace_id == Workspace.id)
         .where(Conversation.id == identity, Conversation.user_id == user_id, Workspace.owner_id == user_id)
     )
     if lock:
         statement = statement.with_for_update(of=Conversation)
     row = database.execute(statement).one_or_none()
-    if row is None:
+    if row is None or not repository_accessible(database, row[2]):
         raise HTTPException(404, "Conversation not found")
-    return row[0], row[1]
+    return row[0], row[1], row[2]
 
 
 @router.post("", response_model=ConversationView, status_code=201)
@@ -127,7 +131,7 @@ def list_messages(
     conversation_id: UUID, user: SignedInUser, database: Database,
     offset: int = Query(0, ge=0),
 ) -> list[TurnView]:
-    conversation, _ = owned_conversation(database, conversation_id, user.id)
+    conversation, _, _ = owned_conversation(database, conversation_id, user.id)
     rows = database.scalars(turns_query(conversation.id).order_by(
         ConversationTurn.created_at.desc(), ConversationTurn.id.desc(),
     ).offset(offset).limit(30))
@@ -138,7 +142,7 @@ def list_messages(
 def ask_question(
     conversation_id: UUID, request: Question, user: SignedInUser, database: Database,
 ) -> TurnView:
-    conversation, snapshot = owned_conversation(database, conversation_id, user.id, lock=True)
+    conversation, snapshot, repository = owned_conversation(database, conversation_id, user.id, lock=True)
     existing = database.scalar(turns_query(conversation.id).where(
         ConversationTurn.request_id == request.request_id,
     ))
@@ -160,7 +164,7 @@ def ask_question(
         hit.symbol and hit.kind != "heading" and hit.symbol.rsplit(".", 1)[-1].lower() in names
     ))
     hits = evidence_pool(database, snapshot, ranked)
-    if hosted_enabled() and hits:
+    if repository.github_installation_id is None and hosted_enabled() and hits:
         try:
             draft = structured_response(
                 EVIDENCE_RULES + " Answer the question with short claims. Each claim must include a "

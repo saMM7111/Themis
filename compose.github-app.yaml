@@ -1,0 +1,12 @@
+services:
+  worker:
+    environment:
+      THEMIS_GITHUB_APP_ISSUER: ${THEMIS_GITHUB_APP_ISSUER:?Set the GitHub App client ID or app ID}
+      THEMIS_GITHUB_APP_KEY_FILE: /run/themis/github-app.pem
+    volumes:
+      - type: bind
+        source: ${THEMIS_GITHUB_APP_KEY_FILE_HOST:?Set the GitHub App private key path}
+        target: /run/themis/github-app.pem
+        read_only: true
+        bind:
+          create_host_path: false

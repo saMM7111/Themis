@@ -11,8 +11,9 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.config import get_settings
 from app.db import Database
+from app.github_app import repository_accessible
 from app.github_source import branch_name, repository_slug
-from app.models import ImportJob, Repository, WebhookEvent
+from app.models import GitHubRevocation, ImportJob, Repository, WebhookEvent
 
 router = APIRouter(tags=["webhooks"])
 MAX_DELIVERY_BYTES = 1_000_000
@@ -26,6 +27,49 @@ class Delivery:
     slug: str | None = None
     branch: str | None = None
     default_branch: str | None = None
+    installation_id: int | None = None
+    repository_id: int | None = None
+    revoked_ids: tuple[int, ...] = ()
+
+
+def github_id(value: object) -> int:
+    if type(value) is not int or not 0 < value < 2**63:
+        raise ValueError
+    return value
+
+
+def parse_delivery(identity: UUID, event: str, payload: dict) -> Delivery:
+    action = payload.get("action")
+    if event == "installation" and action in ("deleted", "suspend"):
+        return Delivery(identity, event, installation_id=github_id(payload["installation"]["id"]),
+                        revoked_ids=(0,))
+    if event == "installation_repositories" and action == "removed":
+        revoked = tuple(sorted({github_id(repo["id"]) for repo in payload["repositories_removed"]}))
+        return Delivery(identity, event, installation_id=github_id(payload["installation"]["id"]),
+                        revoked_ids=revoked)
+    if event != "push":
+        return Delivery(identity, event)
+
+    reference = payload["ref"]
+    repository = payload["repository"]
+    if not isinstance(reference, str) or not isinstance(repository, dict):
+        raise ValueError
+    if payload.get("deleted") or not reference.startswith("refs/heads/"):
+        return Delivery(identity, event)
+    slug = repository_slug(repository["full_name"])
+    branch = branch_name(reference.removeprefix("refs/heads/"))
+    default = branch_name(repository["default_branch"])
+    if not branch or not default:
+        raise ValueError
+    if repository.get("private") is False:
+        return Delivery(identity, event, slug, branch, default)
+    if repository.get("private") is True and "installation" in payload:
+        return Delivery(
+            identity, event, slug, branch, default,
+            installation_id=github_id(payload["installation"]["id"]),
+            repository_id=github_id(repository["id"]),
+        )
+    return Delivery(identity, event)
 
 
 async def verified_delivery(request: Request) -> Delivery:
@@ -53,24 +97,9 @@ async def verified_delivery(request: Request) -> Delivery:
         payload = json.loads(body)
         if not isinstance(payload, dict):
             raise ValueError
-        if event != "push":
-            return Delivery(identity, event)
-        reference = payload["ref"]
-        if not isinstance(reference, str):
-            raise ValueError
-        repository = payload["repository"]
-        if not isinstance(repository, dict):
-            raise ValueError
-        if repository.get("private") is not False or payload.get("deleted") or not reference.startswith("refs/heads/"):
-            return Delivery(identity, event)
-        slug = repository_slug(repository["full_name"])
-        branch = branch_name(reference.removeprefix("refs/heads/"))
-        default = branch_name(repository["default_branch"])
-        if not branch or not default:
-            raise ValueError
+        return parse_delivery(identity, event, payload)
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
         raise HTTPException(400, "Invalid GitHub webhook delivery") from None
-    return Delivery(identity, event, slug, branch, default)
 
 
 @router.post("/webhooks/github", status_code=202)
@@ -82,13 +111,22 @@ def github_delivery(delivery: Annotated[Delivery, Depends(verified_delivery)], d
         return {"queued": 0, "duplicate": True}
 
     queued = 0
+    if delivery.revoked_ids:
+        database.execute(insert(GitHubRevocation).on_conflict_do_nothing(), [
+            {"installation_id": delivery.installation_id, "repository_id": identity}
+            for identity in delivery.revoked_ids
+        ])
     if delivery.slug is not None:
         repositories = database.scalars(select(Repository).where(
             Repository.slug == delivery.slug,
+            Repository.github_installation_id == delivery.installation_id,
+            Repository.github_repository_id == delivery.repository_id,
             (Repository.branch == delivery.branch)
             | ((Repository.branch == "") & (delivery.branch == delivery.default_branch)),
         ).order_by(Repository.id).with_for_update())
         for repository in repositories:
+            if not repository_accessible(database, repository):
+                continue
             pending = database.scalar(select(ImportJob.id).where(
                 ImportJob.repository_id == repository.id, ImportJob.status == "queued",
             ).limit(1))
