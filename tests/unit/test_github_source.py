@@ -98,3 +98,24 @@ def test_fetches_only_the_resolved_commit_and_never_follows_redirects():
         assert source.resolve_commit(client, "owner/example", "") == ("team/main", commit)
         with pytest.raises(source.ImportErrorDetail, match="302"):
             source.fetch_archive(client, "owner/example", commit)
+
+
+@pytest.mark.parametrize("branch", ["", "team/main"])
+def test_public_ref_uses_git_when_the_api_is_rate_limited(monkeypatch, branch):
+    commit = "a" * 40
+
+    def git_ref(command, **options):
+        assert command[-2:] == [
+            "https://github.com/owner/example.git", "refs/heads/team/main" if branch else "HEAD",
+        ]
+        assert options["env"]["GIT_TERMINAL_PROMPT"] == "0"
+        output = f"{commit}\trefs/heads/team/main\n" if branch else (
+            f"ref: refs/heads/team/main\tHEAD\n{commit}\tHEAD\n"
+        )
+        return source.subprocess.CompletedProcess(command, 0, stdout=output)
+
+    monkeypatch.setattr(source.subprocess, "run", git_ref)
+    with httpx.Client(transport=httpx.MockTransport(lambda _request: httpx.Response(403))) as client:
+        assert source.resolve_commit(client, "owner/example", branch) == ("team/main", commit)
+        with pytest.raises(source.GitHubAccessError):
+            source.resolve_commit(client, "owner/example", branch, headers={"Authorization": "fixture"})

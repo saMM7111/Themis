@@ -1,6 +1,8 @@
 import gzip
 import json
+import os
 import re
+import subprocess
 import tarfile
 from dataclasses import dataclass
 from hashlib import sha256
@@ -47,6 +49,10 @@ SECRET_CONTENT = re.compile(
 
 class ImportErrorDetail(Exception):
     """An import failure that can be displayed to the repository owner."""
+
+
+class GitHubAccessError(ImportErrorDetail):
+    """GitHub denied or rate-limited an HTTP request."""
 
 
 @dataclass(frozen=True)
@@ -104,7 +110,7 @@ def download(
             if response.status_code == 404:
                 raise ImportErrorDetail("GitHub repository, branch, or commit not found")
             if response.status_code in {403, 429}:
-                raise ImportErrorDetail("GitHub denied or rate-limited the request. Retry later.")
+                raise GitHubAccessError("GitHub denied or rate-limited the request. Retry later.")
             if response.status_code != 200:
                 raise ImportErrorDetail(f"GitHub returned HTTP {response.status_code}")
             size = 0
@@ -135,6 +141,55 @@ def github_json(client: httpx.Client, path: str, *, headers: dict[str, str] | No
 def resolve_commit(
     client: httpx.Client, slug: str, branch: str, *, headers: dict[str, str] | None = None,
     repository: dict | None = None,
+) -> tuple[str, str]:
+    try:
+        return resolve_api_commit(client, slug, branch, headers=headers, repository=repository)
+    except GitHubAccessError:
+        if headers is not None or repository is not None:
+            raise
+        return resolve_public_git_commit(slug, branch)
+
+
+def resolve_public_git_commit(slug: str, branch: str) -> tuple[str, str]:
+    ref = f"refs/heads/{branch_name(branch)}" if branch else "HEAD"
+    env = {
+        **os.environ,
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+    }
+    try:
+        result = subprocess.run(
+            ["git", "-c", "credential.helper=", "-c", "http.followRedirects=false",
+             "ls-remote", "--exit-code", "--symref", f"https://github.com/{repository_slug(slug)}.git", ref],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            encoding="utf-8", errors="replace", env=env, timeout=15,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise ImportErrorDetail("Could not read the public GitHub branch. Retry the import.") from None
+    if result.returncode == 2:
+        raise ImportErrorDetail("GitHub repository, branch, or commit not found")
+    if result.returncode != 0:
+        raise ImportErrorDetail("Could not read the public GitHub branch. Retry the import.")
+    values = [value for value, _, name in (line.partition("\t") for line in result.stdout.splitlines())
+              if name == ref]
+    if not branch:
+        prefix = "ref: refs/heads/"
+        branch = next((value.removeprefix(prefix) for value in values if value.startswith(prefix)), "")
+        try:
+            if not branch or branch_name(branch) != branch:
+                raise ValueError
+        except ValueError:
+            raise ImportErrorDetail("GitHub returned an invalid default branch") from None
+    commit = next((value for value in values if SHA.fullmatch(value)), None)
+    if commit is None:
+        raise ImportErrorDetail("GitHub did not resolve the branch to a commit")
+    return branch, commit
+
+
+def resolve_api_commit(
+    client: httpx.Client, slug: str, branch: str, *, headers: dict[str, str] | None,
+    repository: dict | None,
 ) -> tuple[str, str]:
     if not branch:
         if repository is None:
