@@ -159,7 +159,8 @@ The GitHub Actions workflow runs the unit and frontend checks plus a
 disposable PostgreSQL integration suite on pushes to `main` and on pull
 requests.
 
-See the [Linux deployment and recovery runbook](docs/runbooks/deploy.md)
+See [Render and Vercel deployment](docs/runbooks/render-vercel.md) for the
+free-tier demo, or the [Linux deployment and recovery runbook](docs/runbooks/deploy.md)
 for the HTTPS Compose profile, upgrades, and backup verification.
 
 Activate a Python 3.13 virtual environment, then run the checks from the repository root.
