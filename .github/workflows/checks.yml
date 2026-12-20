@@ -1,0 +1,86 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-test.txt
+      - run: python -m pip install -r backend/requirements-test.txt
+      - run: python -m pytest -q tests/unit
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - working-directory: apps/web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Configure disposable credentials
+        run: |
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json
+          import secrets
+          import uuid
+
+          workspace = str(uuid.uuid4())
+          webhook_secret = secrets.token_hex(32)
+          print(f"POSTGRES_PASSWORD={secrets.token_hex(24)}")
+          print(f"AUTH_SECRET={secrets.token_hex(32)}")
+          print(f"THEMIS_GITHUB_WEBHOOK_SECRET={webhook_secret}")
+          print(f"THEMIS_TEST_WEBHOOK_SECRET={webhook_secret}")
+          print(f"THEMIS_TEST_PRIVATE_WORKSPACE={workspace}")
+          print("THEMIS_GITHUB_BINDINGS=" + json.dumps([{
+              "workspace_id": workspace, "repository": "example/private-repo",
+              "installation_id": 9000000001, "repository_id": 9000000002,
+          }]))
+          PY
+      - run: docker compose -p themis-ci up -d --build --wait api
+      - run: docker compose -p themis-ci exec -T api alembic check
+      - name: Check refreshes, webhooks, ownership, and revocation
+        run: |
+          docker compose -p themis-ci run --rm --no-deps --user root \
+            -e THEMIS_TEST_WEBHOOK_SECRET -e THEMIS_TEST_PRIVATE_WORKSPACE \
+            -v "$PWD:/checks:ro" api sh -ec '
+              python -m pip install --quiet pytest==9.0.3
+              cd /checks
+              PYTHONDONTWRITEBYTECODE=1 THEMIS_TEST_DATABASE_URL="$DATABASE_URL" \
+                THEMIS_TEST_INTERNAL_API_URL=http://api:8000 \
+                THEMIS_TEST_API_URL=http://api:8000 \
+                python -m pytest -q -p no:cacheprovider \
+                tests/integration/test_foundation.py \
+                tests/integration/test_refresh.py \
+                tests/integration/test_private_repository.py'
+      - if: failure()
+        run: docker compose -p themis-ci logs --tail 60
+      - if: always()
+        run: docker compose -p themis-ci down --volumes
