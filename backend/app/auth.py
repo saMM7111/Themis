@@ -78,6 +78,8 @@ SignedInUser = Annotated[User, Depends(current_user)]
 
 @router.post("/register", response_model=AccessToken, status_code=201)
 def register(credentials: Credentials, database: Database) -> AccessToken:
+    if not get_settings().themis_open_registration:
+        raise HTTPException(status_code=403, detail="Account registration is closed")
     user = User(email=credentials.email.casefold(), password_hash=passwords.hash(credentials.password))
     try:
         database.add(user)

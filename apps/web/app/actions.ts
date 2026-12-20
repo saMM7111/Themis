@@ -22,6 +22,7 @@ export async function authenticate(
       body: JSON.stringify({ email, password }),
     });
     if (response.status === 401) return "Invalid email or password.";
+    if (signup && response.status === 403) return "Account registration is closed.";
     if (response.status === 409) return "An account already uses this email.";
     if (response.status === 422) return "Enter a valid email and a password of 12 to 128 characters.";
     if (!response.ok) return "The service is unavailable. Try again shortly.";

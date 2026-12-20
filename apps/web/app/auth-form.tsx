@@ -4,7 +4,7 @@ import { useActionState } from "react";
 import Link from "next/link";
 import { authenticate } from "./actions";
 
-export function AuthForm({ signup }: { signup: boolean }) {
+export function AuthForm({ signup, registrationOpen }: { signup: boolean; registrationOpen: boolean }) {
   const [error, action, pending] = useActionState(authenticate, null);
 
   return (
@@ -36,12 +36,12 @@ export function AuthForm({ signup }: { signup: boolean }) {
           {pending ? "Please wait…" : signup ? "Create account" : "Sign in"}
         </button>
       </form>
-      <p className="muted text-sm">
+      {registrationOpen && <p className="muted text-sm">
         {signup ? "Already have an account? " : "New to Themis? "}
         <Link className="text-link" href={signup ? "/" : "/?mode=register"}>
           {signup ? "Sign in" : "Create an account"}
         </Link>
-      </p>
+      </p>}
     </section>
   );
 }

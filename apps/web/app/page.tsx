@@ -5,7 +5,10 @@ export default async function Home({
 }: {
   searchParams: Promise<{ mode?: string }>;
 }) {
-  const signup = (await searchParams).mode === "register";
+  const registrationOpen = ["1", "on", "t", "true", "y", "yes"].includes(
+    (process.env.THEMIS_OPEN_REGISTRATION ?? "true").toLowerCase(),
+  );
+  const signup = registrationOpen && (await searchParams).mode === "register";
   return (
     <main className="auth-layout">
       <section className="intro">
@@ -14,7 +17,7 @@ export default async function Home({
         <p className="muted">A workspace for exploring source code and documenting how software works.</p>
       </section>
       <div className="auth-panel">
-        <AuthForm key={String(signup)} signup={signup} />
+        <AuthForm key={String(signup)} signup={signup} registrationOpen={registrationOpen} />
       </div>
     </main>
   );

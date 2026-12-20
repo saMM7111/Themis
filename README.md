@@ -1,8 +1,11 @@
 # Themis
 
 Themis is an AI-powered code analysis and documentation platform. Its Next.js
-workspace imports public GitHub repositories at a specific commit and lets
+workspace imports GitHub repositories at a specific commit and lets
 workspace owners browse the imported source.
+
+See the [architecture overview](docs/architecture/overview.md) for snapshot,
+retrieval, and access boundaries.
 
 ## Start locally
 
@@ -29,7 +32,7 @@ frontend behind HTTPS.
 
 ## Import a repository
 
-Open your personal workspace and enter a public GitHub `owner/repo` or its HTTPS
+Open your personal workspace and enter a GitHub `owner/repo` or its HTTPS
 URL. Leave the branch blank to use the repository's default. The worker
 resolves the branch to a commit before downloading source. The workspace shows
 progress, file counts, and a source browser pinned to the completed snapshot.
@@ -47,6 +50,36 @@ at `/webhooks/github` on your deployed API. Set `THEMIS_GITHUB_WEBHOOK_SECRET`
 to the same random secret in Themis and GitHub. The service validates signed
 deliveries, accepts pushes to watched public branches, and queues at most one
 follow-up import per repository while another import runs.
+
+### Import a private repository
+
+An administrator must bind each private repository to an existing Themis
+workspace. Give the GitHub App **Contents read** access and install it on
+the selected repository. Configure its webhook for push and installation
+changes using `THEMIS_GITHUB_WEBHOOK_SECRET`. Use workspace IDs from the
+authenticated `GET /workspaces` endpoint and record the installation ID and
+the GitHub repository's numeric ID. [GitHub App setup](https://docs.github.com/en/apps/creating-github-apps/setting-up-a-github-app/creating-a-github-app)
+
+Set these in the local ignored `.env` file, replacing the sample identifiers:
+
+```dotenv
+THEMIS_GITHUB_BINDINGS=[{"workspace_id":"00000000-0000-4000-8000-000000000001","repository":"owner/private-repo","installation_id":123,"repository_id":456}]
+THEMIS_GITHUB_APP_ISSUER=your-app-client-id
+THEMIS_GITHUB_APP_KEY_FILE_HOST=./.secrets/github-app.pem
+```
+
+Store the App key outside Git. The read-only mount must be readable by the
+worker's UID 10001. Start the private importer with
+`docker compose -f compose.yaml -f compose.github-app.yaml up -d --build --wait`.
+Add `-f compose.embedding.yaml` if using the local embedding service.
+
+Themis uses a short-lived token restricted to the bound repository. Private
+Q&A and guides use local source excerpts. An installation removal,
+suspension, or repository-access removal blocks the affected source,
+search, conversations, and guides. Removing a workspace binding also
+blocks access. The revocation survives removing and re-registering an
+import. To use a replacement installation, update the workspace binding,
+remove the blocked import, and register it again.
 
 The worker uses the PostgreSQL job table as its durable queue. Snapshot
 publication and job completion share a transaction, so a failed refresh
@@ -121,6 +154,13 @@ claims. The database saves workflow progress so a restarted worker can resume
 from the last completed stage.
 
 ## Run checks
+
+The GitHub Actions workflow runs the unit and frontend checks plus a
+disposable PostgreSQL integration suite on pushes to `main` and on pull
+requests.
+
+See the [Linux deployment and recovery runbook](docs/runbooks/deploy.md)
+for the HTTPS Compose profile, upgrades, and backup verification.
 
 Activate a Python 3.13 virtual environment, then run the checks from the repository root.
 
