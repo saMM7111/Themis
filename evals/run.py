@@ -57,12 +57,26 @@ def reciprocal_rank(results: list[dict], expected: list[Evidence]) -> float:
     ), 0.0)
 
 
+def source_matches(citation: dict, source: dict, commit: str) -> bool:
+    lines = source["content"].split("\n")
+    first, last = citation["start_line"], citation["end_line"]
+    quote = citation["quote"]
+    return (
+        source["path"] == citation["path"]
+        and citation["commit_sha"] == commit
+        and 1 <= first <= last <= len(lines)
+        and bool(quote.strip()) and quote.count("\n") == last - first
+        and quote in "\n".join(lines[first - 1:last])
+    )
+
+
 def run_suite(
     client: httpx.Client, cases: list[Case], repository: str, snapshot: str, mode: str, limit: int,
     questions: bool,
 ) -> dict:
     scope = {"repository_id": repository, "snapshot_id": snapshot}
     records = []
+    sources = {}
     for case in cases:
         started = perf_counter()
         response = client.post("/search", json={**scope, "query": case.question, "mode": mode, "limit": limit})
@@ -81,17 +95,29 @@ def run_suite(
             created = client.post("/conversations", json=scope)
             created.raise_for_status()
             identity = created.json()["id"]
+            started = perf_counter()
             answered = client.post(f"/conversations/{identity}/messages", json={
                 "request_id": str(uuid4()), "text": case.question,
             })
             answered.raise_for_status()
+            answer_ms = round((perf_counter() - started) * 1000, 2)
             answer = answered.json()["answer"]
             citations = [claim["citation"] for claim in answer["claims"]]
-            if any(citation["commit_sha"] != search["commit_sha"] for citation in citations):
-                raise ValueError("Answer cited a different commit")
+            for citation in citations:
+                path = citation["path"]
+                if path not in sources:
+                    response = client.get(f"/repositories/{repository}/files", params={
+                        "path": path, "snapshot_id": snapshot,
+                    })
+                    response.raise_for_status()
+                    sources[path] = response.json()
+                if not source_matches(citation, sources[path], search["commit_sha"]):
+                    raise ValueError(f"Invalid source citation in case {case.id}: {path}")
             record.update({
                 "answer_mode": answer["mode"],
+                "answer_ms": answer_ms,
                 "abstained": not bool(citations),
+                "citations_verified": len(citations),
                 "citation_recall": evidence_recall(citations, evidence) if evidence else None,
             })
         records.append(record)
@@ -100,7 +126,10 @@ def run_suite(
         values = [row[field] for row in records if row.get(field) is not None]
         return round(mean(values), 4) if values else None
 
-    latencies = sorted(row["retrieval_ms"] for row in records)
+    def p95(field):
+        values = sorted(row[field] for row in records if field in row)
+        return values[ceil(0.95 * len(values)) - 1] if values else None
+
     unknown = [row["abstained"] for row in records if questions and not row["answerable"]]
     return {
         "repository_id": repository,
@@ -114,7 +143,9 @@ def run_suite(
         "mean_reciprocal_rank": average("reciprocal_rank"),
         "citation_recall": average("citation_recall"),
         "unanswerable_abstention_rate": round(mean(unknown), 4) if unknown else None,
-        "p95_retrieval_ms": latencies[ceil(0.95 * len(latencies)) - 1],
+        "p95_retrieval_ms": p95("retrieval_ms"),
+        "p95_answer_ms": p95("answer_ms"),
+        "citations_verified": sum(row.get("citations_verified", 0) for row in records),
         "results": records,
     }
 

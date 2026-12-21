@@ -183,10 +183,18 @@ Use `python -m evals.run --help` for the benchmark runner. Give it a JSON
 question set, a repository ID, a snapshot ID, and a repository-owner token
 via `THEMIS_EVAL_TOKEN`. The JSON report includes Recall@k, mean reciprocal
 rank, p95 retrieval latency, and the retrieval mode the API actually used.
-Add `--qa` to measure citation coverage and unanswerable-question abstention.
+Add `--qa` to measure citation coverage, unanswerable-question abstention,
+and p95 answer latency. The runner reads each cited file from the requested
+snapshot and fails if a quote, line range, or commit fails verification.
 That option creates one conversation per test question and uses the app's
 normal answer settings. `--mode` selects how the search benchmark retrieves
 evidence.
+
+The PostgreSQL checks run 11 labeled questions across three synthetic
+repositories with Python, TypeScript, and documentation. They cover exact
+symbols, cross-file behavior, setup, and questions with no supporting source.
+These cases serve as regression fixtures for development. The release benchmark
+also needs held-out cases and human review of claim support.
 
 The deterministic refresh checks in `tests/integration/test_refresh.py`
 require `THEMIS_TEST_DATABASE_URL` for a dedicated, migrated PostgreSQL test

@@ -1,0 +1,33 @@
+[
+  {
+    "id": "shipping-refrigerated-package",
+    "question": "Which package does plan_dispatch use for refrigerated orders?",
+    "answerable": true,
+    "evidence": [
+      {"path": "dispatch/packing.py", "start_line": 8, "end_line": 8, "contains": "insulated box"}
+    ]
+  },
+  {
+    "id": "shipping-freight-threshold",
+    "question": "When does choose_delivery select the freight service?",
+    "answerable": true,
+    "evidence": [
+      {"path": "dispatch/service.py", "start_line": 6, "end_line": 7, "contains": "return \"freight\""}
+    ]
+  },
+  {
+    "id": "shipping-dispatch-flow",
+    "question": "How does plan_dispatch call choose_delivery to select a service?",
+    "answerable": true,
+    "evidence": [
+      {"path": "dispatch/packing.py", "start_line": 9, "end_line": 9, "contains": "service = choose_delivery"},
+      {"path": "dispatch/service.py", "start_line": 8, "end_line": 8, "contains": "cold-chain"}
+    ]
+  },
+  {
+    "id": "shipping-unknown-carrier",
+    "question": "Which airline flies parcels to Alaska?",
+    "answerable": false,
+    "evidence": []
+  }
+]

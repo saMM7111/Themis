@@ -11,10 +11,11 @@ import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from app import embedding_worker, import_worker, index_worker
-from app.document_graph import DocumentSection
+from app import document_graph, document_worker, embedding_worker, import_worker, index_worker
+from app.document_graph import LOCAL_MODEL, TEMPLATE, DocumentSection
 from app.documents import document_freshness
 from app.evidence import Citation, SupportedClaim
+from app.github_source import LANGUAGES
 from app.models import (
     CodeChunk, DocumentRun, EmbeddingGeneration, ImportJob, IndexGeneration, PassageEmbedding,
     Repository, Snapshot, SourceFile, User, WebhookEvent, Workspace,
@@ -75,7 +76,7 @@ def seed_snapshot(engine, repository_id, commit, files):
             commit_sha=commit, attempts=1,
         ))
         db.add_all(SourceFile(
-            snapshot_id=snapshot.id, path=path, language="Python", content=content,
+            snapshot_id=snapshot.id, path=path, language=LANGUAGES[Path(path).suffix], content=content,
             line_count=len(content.splitlines()), size_bytes=len(content),
             sha256=sha256(content.encode()).hexdigest(),
         ) for path, content in files.items())
@@ -87,6 +88,63 @@ def source_claim(path):
         chunk_id=uuid4(), path=path, start_line=1, end_line=1, commit_sha="a" * 40,
         quote="def example():",
     ))
+
+
+def test_document_worker_reclaims_a_saved_checkpoint(database_engine, monkeypatch):
+    engine = database_engine
+    monkeypatch.setattr(document_graph, "get_engine", lambda: engine)
+    monkeypatch.setattr(document_worker, "get_engine", lambda: engine)
+    repository = seed_repository(engine)
+    snapshot = seed_snapshot(engine, repository, "f" * 40, {
+        "api.py": "def publish_api_route():\n    return 'api endpoint'\n",
+    })
+    assert index_worker.index_next()
+    with Session(engine) as db, db.begin():
+        generation = db.scalar(select(IndexGeneration).where(IndexGeneration.snapshot_id == snapshot))
+        run = DocumentRun(
+            snapshot_id=snapshot, index_generation_id=generation.id, request_id=uuid4(),
+            audience="developer", template_version=TEMPLATE, model=LOCAL_MODEL,
+        )
+        db.add(run)
+        db.flush()
+        run_id = run.id
+
+    class ProcessStopped(BaseException):
+        pass
+
+    class InterruptedGraph:
+        def stream(self, state, **_options):
+            yield {"retrieve": document_graph.retrieve(state)}
+            raise ProcessStopped
+
+    first = document_worker.claim()
+    assert first[:2] == (run_id, 1)
+    with pytest.raises(ProcessStopped):
+        document_worker.process(InterruptedGraph(), *first)
+    assert document_worker.claim() is None
+
+    with Session(engine) as db, db.begin():
+        saved = db.get(DocumentRun, run_id)
+        assert saved.stage == "write"
+        assert any(saved.checkpoint["evidence"])
+        saved.lease_until = document_worker.now() - timedelta(seconds=1)
+
+    def unexpected_retrieval(_state):
+        pytest.fail("An interrupted guide should use the saved evidence")
+
+    monkeypatch.setattr(document_graph, "retrieve", unexpected_retrieval)
+    recovered = document_worker.claim()
+    assert recovered[:2] == (run_id, 2)
+    assert recovered[2]["next_step"] == "write"
+    assert not document_worker.update_claim(run_id, 1, status="completed")
+    document_worker.process(document_graph.build_graph(), *recovered)
+
+    with Session(engine) as db:
+        finished = db.get(DocumentRun, run_id)
+        assert (finished.status, finished.stage) == ("completed", "complete")
+        assert finished.checkpoint is None and finished.lease_until is None
+        claims = [claim for section in finished.sections for claim in section["claims"]]
+        assert claims and all(claim["citation"]["commit_sha"] == "f" * 40 for claim in claims)
 
 
 def test_reuses_only_compatible_sources_and_keeps_last_searchable_snapshot(database_engine, monkeypatch):
@@ -256,7 +314,44 @@ def test_eval_runner_scores_seeded_http_snapshot(database_engine):
     assert report["commit_sha"] == "d" * 40
     assert report["recall_at_k"] >= 0.5
     assert report["citation_recall"] >= 0.5
+    assert report["citations_verified"] >= 2
+    assert report["p95_answer_ms"] > 0
     assert report["unanswerable_abstention_rate"] == 1.0
+
+
+@pytest.mark.parametrize("suite", ["shipping", "library_kiosk"])
+def test_additional_retrieval_suites(database_engine, suite):
+    base = os.environ.get("THEMIS_TEST_INTERNAL_API_URL")
+    if not base:
+        pytest.skip("Set THEMIS_TEST_INTERNAL_API_URL to the API for the dedicated database")
+    evals = Path(__file__).resolve().parents[2] / "evals"
+    fixture = evals / "fixtures" / suite
+    sources = {file.relative_to(fixture).as_posix(): file.read_text(encoding="utf-8")
+               for file in fixture.rglob("*") if file.is_file()}
+    raw = json.loads((evals / "questions" / f"{suite}.json").read_text(encoding="utf-8"))
+    cases = [Case.model_validate(case) for case in raw]
+    engine = database_engine
+    with httpx.Client(base_url=base, timeout=20) as client:
+        signup = client.post("/auth/register", json={
+            "email": f"{uuid4().hex}@example.com", "password": uuid4().hex,
+        })
+        signup.raise_for_status()
+        client.headers["Authorization"] = f"Bearer {signup.json()['access_token']}"
+        workspace = client.get("/workspaces").json()[0]["id"]
+        with Session(engine) as db, db.begin():
+            repository = Repository(workspace_id=UUID(workspace), slug=f"fixture/{suite}", branch="main")
+            db.add(repository)
+            db.flush()
+            repository_id = repository.id
+        snapshot = seed_snapshot(engine, repository_id, "c" * 40, sources)
+        assert index_worker.index_next()
+        report = run_suite(client, cases, str(repository_id), str(snapshot), "lexical", 10, True)
+    print(suite, {field: report[field] for field in (
+        "cases", "recall_at_k", "citation_recall", "unanswerable_abstention_rate", "citations_verified",
+    )})
+    assert report["cases"] == len(cases)
+    assert report["recall_at_k"] >= 0.85
+    assert report["citations_verified"] > 0
 
 
 def test_signed_push_queues_one_trailing_import_without_disrupting_inflight_work(database_engine):

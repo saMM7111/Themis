@@ -1,0 +1,33 @@
+[
+  {
+    "id": "library-weekend-pickup",
+    "question": "How many pickup days does reserveBook allow on a weekend?",
+    "answerable": true,
+    "evidence": [
+      {"path": "src/reservations.ts", "start_line": 4, "end_line": 4, "contains": "weekend ? 3 : 2"}
+    ]
+  },
+  {
+    "id": "library-display-flow",
+    "question": "How does pickupMessage use reserveBook to show the pickup deadline?",
+    "answerable": true,
+    "evidence": [
+      {"path": "src/display.ts", "start_line": 4, "end_line": 5, "contains": "booking.pickupDays"},
+      {"path": "src/reservations.ts", "start_line": 4, "end_line": 5, "contains": "return { title, pickupDays }"}
+    ]
+  },
+  {
+    "id": "library-local-setup",
+    "question": "Which Node.js version does the local setup specify?",
+    "answerable": true,
+    "evidence": [
+      {"path": "README.md", "start_line": 7, "end_line": 7, "contains": "Node.js 24"}
+    ]
+  },
+  {
+    "id": "library-unknown-physical-location",
+    "question": "Does the kiosk connect to an RFID antenna in the west lobby?",
+    "answerable": false,
+    "evidence": []
+  }
+]
