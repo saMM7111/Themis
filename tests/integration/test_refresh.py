@@ -139,12 +139,13 @@ def test_document_worker_reclaims_a_saved_checkpoint(database_engine, monkeypatc
     assert not document_worker.update_claim(run_id, 1, status="completed")
     document_worker.process(document_graph.build_graph(), *recovered)
 
-    with Session(engine) as db:
+    with Session(engine) as db, db.begin():
         finished = db.get(DocumentRun, run_id)
         assert (finished.status, finished.stage) == ("completed", "complete")
         assert finished.checkpoint is None and finished.lease_until is None
         claims = [claim for section in finished.sections for claim in section["claims"]]
         assert claims and all(claim["citation"]["commit_sha"] == "f" * 40 for claim in claims)
+        db.delete(db.get(Repository, repository))
 
 
 def test_reuses_only_compatible_sources_and_keeps_last_searchable_snapshot(database_engine, monkeypatch):
@@ -346,6 +347,7 @@ def test_additional_retrieval_suites(database_engine, suite):
         snapshot = seed_snapshot(engine, repository_id, "c" * 40, sources)
         assert index_worker.index_next()
         report = run_suite(client, cases, str(repository_id), str(snapshot), "lexical", 10, True)
+        assert client.delete(f"/repositories/{repository_id}").status_code == 204
     print(suite, {field: report[field] for field in (
         "cases", "recall_at_k", "citation_recall", "unanswerable_abstention_rate", "citations_verified",
     )})
