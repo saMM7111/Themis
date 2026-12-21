@@ -156,8 +156,8 @@ from the last completed stage.
 ## Run checks
 
 The GitHub Actions workflow runs the unit and frontend checks plus a
-disposable PostgreSQL integration suite on pushes to `main` and on pull
-requests.
+disposable PostgreSQL integration suite and Chromium browser journey on
+pushes to `main` and on pull requests.
 
 See [Render and Vercel deployment](docs/runbooks/render-vercel.md) for the
 free-tier demo, or the [Linux deployment and recovery runbook](docs/runbooks/deploy.md)
@@ -216,6 +216,11 @@ python -m pytest
 docker compose -p themis-test down --volumes
 Remove-Item Env:API_PORT, Env:WEB_PORT, Env:THEMIS_TEST_API_URL
 ```
+
+With the disposable stack still running, use `npm ci` and
+`npx playwright install chromium` in `apps/web`. Set `THEMIS_E2E_BASE_URL`
+to that stack's frontend URL and run `npm run test:e2e`. The browser test
+creates a test account and imports the public Themis repository.
 
 ## Project layout
 
