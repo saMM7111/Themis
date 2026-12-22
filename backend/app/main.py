@@ -4,9 +4,12 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from prometheus_client import CONTENT_TYPE_LATEST
+from starlette.responses import Response
 
 from app import auth, conversations, documents, health, repositories, search, webhooks, workspaces
 from app.config import get_settings
+from app.metrics import instrument, metrics
 from app.telemetry import AccessLog
 
 logger = logging.getLogger("themis.api")
@@ -14,7 +17,10 @@ logger = logging.getLogger("themis.api")
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
-    application.state.database_probe = health.DatabaseProbe(get_settings().database_url)
+    settings = get_settings()
+    application.state.database_probe = health.DatabaseProbe(settings.database_url)
+    with instrument():
+        metrics.build_info.labels(application.version, settings.app_commit).set(1)
     logger.info("Application started", extra={"fields": {"event": "startup_completed"}})
     try:
         yield
@@ -32,6 +38,11 @@ app.include_router(conversations.router)
 app.include_router(documents.router)
 app.include_router(webhooks.router)
 app.include_router(health.router)
+
+
+@app.get("/metrics", include_in_schema=False)
+def scrape_metrics() -> Response:
+    return Response(metrics.scrape(), headers={"Content-Type": CONTENT_TYPE_LATEST})
 
 
 @app.exception_handler(RequestValidationError)

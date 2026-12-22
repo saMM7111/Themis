@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import case, func, literal_column, select
 
 from app.auth import SignedInUser
+from app.metrics import measure_operation
 from app.chunking import INDEX_PROFILE, identifier_terms, search_terms
 from app.db import Database
 from app.embeddings import EMBEDDING_PROFILE, configured_model
@@ -60,6 +61,7 @@ def reciprocal_rank(lexical: list[SearchHit], semantic: list[SearchHit]) -> list
 
 
 @router.post("/search", response_model=SearchResult)
+@measure_operation("search_source")
 def search(request: SearchQuery, user: SignedInUser, database: Database) -> SearchResult:
     repository = require_repository(database, request.repository_id, user.id)
     snapshot = require_snapshot(database, repository.id, request.snapshot_id)

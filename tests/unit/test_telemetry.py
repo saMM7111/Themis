@@ -4,18 +4,21 @@ from uuid import UUID
 
 import psycopg
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from prometheus_client import CollectorRegistry
 from pydantic import ValidationError
 
 from app.config import Settings
 from app.health import DatabaseProbe, router
+from app.metrics import Metrics
 from app.telemetry import AccessLog, JsonFormatter, identify
 
 
 def test_request_log_uses_route_template_and_verified_identity(caplog):
     app = FastAPI()
-    app.add_middleware(AccessLog)
+    measurements = Metrics(CollectorRegistry())
+    app.add_middleware(AccessLog, measurements=measurements)
     app.include_router(router)
     owner = UUID("2b2f14f3-244d-4587-a48b-0a2e493f7c88")
 
@@ -38,6 +41,12 @@ def test_request_log_uses_route_template_and_verified_identity(caplog):
     assert logs[0]["userId"] == logs[0]["tenantId"] == str(owner)
     assert logs[1]["url"] == "unmatched" and "userId" not in logs[1]
     assert "private-input" not in json.dumps(logs)
+    labels = {"method": "GET", "route": "/examples/{name}", "status_code": "200"}
+    assert measurements.registry.get_sample_value("http_server_requests_total", labels) == 1
+    assert measurements.registry.get_sample_value("http_server_request_duration_seconds_count", labels) == 1
+    assert measurements.registry.get_sample_value("http_server_requests_in_flight") == 0
+    scrape = measurements.scrape()
+    assert b"/health/" not in scrape and b"raw-identifier" not in scrape
 
 
 def test_exception_response_and_log_exclude_exception_message(caplog):
@@ -65,7 +74,8 @@ def test_failed_readiness_is_cached_and_logs_only_one_transition(monkeypatch, ca
     app = FastAPI()
     app.add_middleware(AccessLog)
     app.include_router(router)
-    app.state.database_probe = DatabaseProbe("postgresql+psycopg://user:secret@db/test")
+    measurements = Metrics(CollectorRegistry())
+    app.state.database_probe = DatabaseProbe("postgresql+psycopg://user:secret@db/test", measurements)
     with TestClient(app) as client:
         for _ in range(2):
             response = client.get("/health/ready")
@@ -77,6 +87,8 @@ def test_failed_readiness_is_cached_and_logs_only_one_transition(monkeypatch, ca
     assert len(readiness) == 1
     assert readiness[0].fields["ready"] is False
     assert not [record for record in caplog.records if record.name == "themis.http"]
+    labels = {"dependency": "database", "operation": "readiness", "outcome": "error"}
+    assert measurements.registry.get_sample_value("application_dependency_requests_total", labels) == 1
 
 
 def test_database_probe_timeout(monkeypatch):
@@ -86,6 +98,21 @@ def test_database_probe_timeout(monkeypatch):
     monkeypatch.setattr(psycopg.AsyncConnection, "connect", blocked)
     probe = DatabaseProbe("postgresql+psycopg://user:secret@db/test")
     assert asyncio.run(probe.check()) is False
+
+
+def test_operation_metrics_capture_rejections_and_release_in_flight_count():
+    measurements = Metrics(CollectorRegistry())
+    with pytest.raises(HTTPException), measurements.operation("queue_guide"):
+        assert measurements.registry.get_sample_value(
+            "application_operations_in_flight", {"operation": "queue_guide"},
+        ) == 1
+        raise HTTPException(409, detail="private input")
+    assert measurements.registry.get_sample_value(
+        "application_operations_in_flight", {"operation": "queue_guide"},
+    ) == 0
+    assert measurements.registry.get_sample_value(
+        "application_operations_total", {"operation": "queue_guide", "outcome": "rejected"},
+    ) == 1
 
 
 def test_invalid_database_url_does_not_disclose_credentials(monkeypatch):

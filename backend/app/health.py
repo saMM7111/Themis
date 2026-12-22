@@ -7,13 +7,16 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.engine import make_url
 
+from app.metrics import Metrics, metrics
+
 router = APIRouter(prefix="/health", tags=["health"])
 logger = logging.getLogger("themis.health")
 
 
 class DatabaseProbe:
-    def __init__(self, database_url: str):
+    def __init__(self, database_url: str, measurements: Metrics = metrics):
         self.dsn = make_url(database_url).set(drivername="postgresql").render_as_string(hide_password=False)
+        self.measurements = measurements
         self.lock = asyncio.Lock()
         self.checked_until = 0.0
         self.available: bool | None = None
@@ -23,9 +26,10 @@ class DatabaseProbe:
             if monotonic() < self.checked_until:
                 return self.available is True
             try:
-                async with asyncio.timeout(2):
-                    async with await psycopg.AsyncConnection.connect(self.dsn) as connection:
-                        await connection.execute("SELECT 1")
+                with self.measurements.dependency("database", "readiness"):
+                    async with asyncio.timeout(2):
+                        async with await psycopg.AsyncConnection.connect(self.dsn) as connection:
+                            await connection.execute("SELECT 1")
                 available = True
             except (psycopg.Error, OSError, TimeoutError):
                 available = False

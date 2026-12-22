@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.auth import SignedInUser
+from app.metrics import measure_operation
 from app.telemetry import identify
 from app.chunking import INDEX_PROFILE
 from app.config import get_settings
@@ -107,6 +108,7 @@ def owned_document(database: Database, identity: UUID, user_id: UUID):
 
 
 @router.post("/repositories/{repository_id}/documents", response_model=DocumentSummary, status_code=202)
+@measure_operation("queue_guide")
 def queue_document(
     repository_id: UUID, request: DocumentInput, user: SignedInUser, database: Database,
 ) -> DocumentSummary:

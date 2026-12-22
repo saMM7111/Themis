@@ -7,6 +7,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.auth import SignedInUser
+from app.metrics import measure_operation
 from app.telemetry import identify
 from app.chunking import INDEX_PROFILE
 from app.config import get_settings
@@ -155,6 +156,7 @@ def latest_view(database: Database, repository: Repository, job: ImportJob | Non
 
 
 @router.post("/workspaces/{workspace_id}/repositories", response_model=RepositoryView, status_code=202)
+@measure_operation("queue_import")
 def register_repository(
     workspace_id: UUID, request: RepositoryInput, user: SignedInUser, database: Database
 ) -> RepositoryView:
@@ -198,6 +200,7 @@ def list_repositories(
 
 
 @router.post("/repositories/{repository_id}/index", response_model=JobView, status_code=202)
+@measure_operation("queue_refresh")
 def refresh_repository(repository_id: UUID, user: SignedInUser, database: Database) -> ImportJob:
     repository = require_repository(database, repository_id, user.id, lock=True)
     job = database.scalar(

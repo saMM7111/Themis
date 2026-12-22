@@ -47,6 +47,11 @@ def test_health_and_authentication(client):
     response = client.post("/auth/login", json=invalid)
     assert response.status_code == 422
     assert invalid["password"] not in response.text
+    scrape = client.get("/metrics")
+    assert scrape.is_success
+    assert 'application_build_info{commit=' in scrape.text
+    assert 'http_server_requests_total{method="GET",route="/auth/me",status_code="401"}' in scrape.text
+    assert 'route="/health/ready"' not in scrape.text
 
 
 def test_workspace_access_is_limited_to_its_owner(client):

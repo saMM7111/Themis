@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.auth import SignedInUser
+from app.metrics import measure_operation
 from app.telemetry import identify
 from app.chunking import identifier_terms, search_terms
 from app.db import Database
@@ -141,6 +142,7 @@ def list_messages(
 
 
 @router.post("/{conversation_id}/messages", response_model=TurnView)
+@measure_operation("answer_question")
 def ask_question(
     conversation_id: UUID, request: Question, user: SignedInUser, database: Database,
 ) -> TurnView:

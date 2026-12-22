@@ -163,14 +163,23 @@ See [Render and Vercel deployment](docs/runbooks/render-vercel.md) for the
 free-tier demo, or the [Linux deployment and recovery runbook](docs/runbooks/deploy.md)
 for the HTTPS Compose profile, upgrades, and backup verification.
 
-Activate a Python 3.13 virtual environment, then run the checks from the repository root.
+Use Python 3.13 and uv. The backend's `pyproject.toml` and `uv.lock` are the
+dependency sources. Run the checks from the repository root.
 
 ```sh
-python -m pip install -r backend/requirements-test.txt
-python -m pytest
+uv run --project backend --locked python -m pytest
 npm --prefix apps/web ci
 npm --prefix apps/web run typecheck
 npm --prefix apps/web run build
+```
+
+After changing backend dependencies, refresh and commit the lockfile and both
+hashed exports. Run these commands from `backend`.
+
+```sh
+uv lock
+uv export --locked --no-dev --no-annotate --no-header --output-file requirements.txt
+uv export --locked --no-annotate --no-header --output-file requirements-test.txt
 ```
 
 Set `THEMIS_TEST_GITHUB=1` alongside `THEMIS_TEST_API_URL` to exercise a public

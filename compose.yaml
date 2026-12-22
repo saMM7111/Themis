@@ -3,6 +3,7 @@ name: themis
 x-backend: &backend
   build: ./backend
   environment: &backend-environment
+    APP_COMMIT: ${APP_COMMIT:-unknown}
     DATABASE_URL: postgresql+psycopg://themis:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db/themis
     AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET in .env}
 
@@ -11,7 +12,7 @@ x-github-bindings: &github-bindings
 
 services:
   db:
-    image: pgvector/pgvector:0.8.2-pg17
+    image: pgvector/pgvector:0.8.2-pg17@sha256:feb68f4f15446397d8cac7f4fe48fe4586de83160d1fc48b46283312d1a33966
     environment:
       POSTGRES_DB: themis
       POSTGRES_USER: themis

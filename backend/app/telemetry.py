@@ -9,6 +9,8 @@ from uuid import UUID, uuid4
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.metrics import Metrics, instrument, metrics
+
 PROBES = frozenset({"/health", "/health/startup", "/health/ready", "/health/live", "/metrics"})
 identity: ContextVar[dict[str, str] | None] = ContextVar("request_identity", default=None)
 http_log = logging.getLogger("themis.http")
@@ -61,8 +63,9 @@ def configure_logging(env: str) -> None:
 
 
 class AccessLog:
-    def __init__(self, app: ASGIApp):
+    def __init__(self, app: ASGIApp, measurements: Metrics = metrics):
         self.app = app
+        self.measurements = measurements
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -73,6 +76,10 @@ class AccessLog:
         started = perf_counter()
         status = 500
         response_started = False
+        business_request = scope["path"] not in PROBES
+        if business_request:
+            with instrument():
+                self.measurements.http_in_flight.inc()
 
         async def track(message: Message) -> None:
             nonlocal status, response_started
@@ -95,13 +102,19 @@ class AccessLog:
             await response(scope, receive, track)
         finally:
             try:
-                if scope["path"] not in PROBES or failure is not None or (status >= 500 and status != 503):
+                route = getattr(scope.get("route"), "path", "unmatched")
+                duration = perf_counter() - started
+                if business_request:
+                    with instrument():
+                        self.measurements.http_in_flight.dec()
+                    self.measurements.observe_http(scope["method"], route, status, duration)
+                if business_request or failure is not None or (status >= 500 and status != 503):
                     fields = {
                         **(identity.get() or {}),
                         "event": "http", "method": scope["method"],
-                        "url": getattr(scope.get("route"), "path", "unmatched"),
+                        "url": route,
                         "requestHttpVersion": scope["http_version"],
-                        "responseStatus": status, "responseTime": round((perf_counter() - started) * 1000, 2),
+                        "responseStatus": status, "responseTime": round(duration * 1000, 2),
                     }
                     if failure is not None:
                         fields["failureType"] = type(failure).__name__

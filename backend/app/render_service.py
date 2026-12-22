@@ -12,12 +12,13 @@ logger = logging.getLogger("themis.render")
 
 
 def main() -> int:
-    env = os.environ.copy()
-    database_url = env["DATABASE_URL"]
+    database_url = os.environ["DATABASE_URL"]
     if database_url.startswith("postgresql://"):
-        env["DATABASE_URL"] = "postgresql+psycopg://" + database_url.removeprefix("postgresql://")
-        os.environ["DATABASE_URL"] = env["DATABASE_URL"]
+        os.environ["DATABASE_URL"] = "postgresql+psycopg://" + database_url.removeprefix("postgresql://")
+    if commit := os.environ.get("RENDER_GIT_COMMIT"):
+        os.environ.setdefault("APP_COMMIT", commit)
     configure_logging(get_settings().app_env)
+    env = os.environ.copy()
     commands = (
         ("-m", "app.server", "--port", env.get("PORT", "10000")),
         ("-m", "app.import_worker"),

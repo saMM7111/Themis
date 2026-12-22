@@ -39,11 +39,34 @@ non-sensitive and changes take effect after a restart. The API requires
 `DATABASE_URL` with the SQLAlchemy psycopg driver. The Render launcher
 normalizes the platform-provided PostgreSQL URL before starting the API.
 
-The free-tier demo currently uses platform log retention. Prometheus metrics,
-alert routing, and application-wide trace propagation are still release work.
-The app maintains its existing Alembic migrations and pinned Python requirements
-while the migration and dependency workflows are reviewed against the engineering
-standards.
+`APP_COMMIT` is an optional non-sensitive Git commit SHA used for the build
+metric. The Render launcher sets it from Render's deployed commit when it is
+absent. Local Compose defaults to `unknown`. It takes effect after a restart.
+
+The backend exposes Prometheus text at `/metrics`. Scrapes read in-memory
+state and exclude health and scrape traffic from business request totals.
+On Render the endpoint is reachable directly on the API hostname. It uses
+aggregate labels and omits repository names, account IDs, tokens, raw URLs,
+and source text. The Linux HTTPS gateway keeps it on the backend network.
+
+| API metric | Type and unit | Labels and use |
+| --- | --- | --- |
+| `application_build_info` | Gauge, fixed at 1 | Version and commit. Check which build is serving. |
+| `http_server_requests_total` | Counter, requests | Method, route template, status code. Compare error rates by route. |
+| `http_server_request_duration_seconds` | Histogram, seconds | Method, route template, status code. Track request latency. |
+| `http_server_requests_in_flight` | Gauge, requests | No labels. Track concurrent requests. |
+| `application_operations_total` | Counter, operations | Operation and outcome. Track answer, search, import enqueue, refresh enqueue, and guide enqueue. |
+| `application_operation_duration_seconds` | Histogram, seconds | Same operation and outcome labels. Track operation latency. |
+| `application_operations_in_flight` | Gauge, operations | Operation. Track concurrent application work. |
+| `application_dependency_requests_total` | Counter, operations | Dependency, operation, outcome. Currently covers database readiness probes. |
+| `application_dependency_request_duration_seconds` | Histogram, seconds | Same dependency labels. Track probe latency. |
+
+The backend owns these metrics. Outcomes are `success`, `error`, `timeout`,
+`cancelled`, and `rejected`. Process and Python runtime collectors are
+enabled where supported. Worker outcomes still use Render's JSON logs.
+Dashboard retention, alert routing, cross-process worker metrics, and
+trace propagation remain release work. Existing database migrations still
+use Alembic.
 
 ## Vercel frontend
 

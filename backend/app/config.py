@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(frozen=True, hide_input_in_errors=True)
 
     app_env: Literal["development", "test", "production"] = "development"
+    app_commit: str = Field(default="unknown", pattern=r"^(unknown|[a-f0-9]{40})$")
     database_url: str = Field(repr=False)
     auth_secret: SecretStr = Field(repr=False)
     themis_open_registration: bool = True
