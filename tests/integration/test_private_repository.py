@@ -128,3 +128,5 @@ def test_private_binding_and_revocation_cover_preexisting_derived_data(monkeypat
         assert client.delete(root, headers=owner).status_code == 204
         retried = client.post(own_list, json=requested, headers=owner).json()
         assert retried["access_blocked"] and retried["job"] is None
+        assert client.delete(f"/repositories/{retried['id']}", headers=owner).status_code == 204
+        assert client.delete(f"/repositories/{denied.json()['id']}", headers=outsider).status_code == 204

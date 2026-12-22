@@ -1,8 +1,14 @@
+import logging
 import os
 import signal
 import subprocess
 import sys
 import time
+
+from app.config import get_settings
+from app.telemetry import configure_logging
+
+logger = logging.getLogger("themis.render")
 
 
 def main() -> int:
@@ -10,11 +16,10 @@ def main() -> int:
     database_url = env["DATABASE_URL"]
     if database_url.startswith("postgresql://"):
         env["DATABASE_URL"] = "postgresql+psycopg://" + database_url.removeprefix("postgresql://")
+        os.environ["DATABASE_URL"] = env["DATABASE_URL"]
+    configure_logging(get_settings().app_env)
     commands = (
-        (
-            "-m", "uvicorn", "app.main:app",
-            "--host", "0.0.0.0", "--port", env.get("PORT", "10000"),
-        ),
+        ("-m", "app.server", "--port", env.get("PORT", "10000")),
         ("-m", "app.import_worker"),
         ("-m", "app.document_worker"),
     )
@@ -43,7 +48,9 @@ def main() -> int:
         while not stopping:
             for process in children[1:]:
                 if process.poll() is not None:
-                    print(f"{process.args[2]} stopped ({process.returncode})", file=sys.stderr)
+                    logger.error("Service process stopped", extra={"fields": {
+                        "event": "child_stopped", "component": process.args[2], "exitCode": process.returncode,
+                    }})
                     return 1
             time.sleep(0.25)
         return 0

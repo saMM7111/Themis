@@ -26,8 +26,11 @@ def register(client, account):
 
 
 def test_health_and_authentication(client):
-    assert client.get("/health/live").json() == {"status": "ok"}
-    assert client.get("/health/ready").json() == {"status": "ok"}
+    assert client.get("/health/startup").json() == {"status": "ok", "probe": "startup"}
+    assert client.get("/health/live").json() == {"status": "ok", "probe": "liveness"}
+    assert client.get("/health/ready").json() == {
+        "status": "ok", "probe": "readiness", "checks": {"database": "ok"},
+    }
     assert client.get("/auth/me").status_code == 401
     assert client.get("/auth/me", headers={"Authorization": "Bearer invalid"}).status_code == 401
 

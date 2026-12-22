@@ -9,9 +9,11 @@ from sqlalchemy import insert, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.db import get_engine
 from app.embeddings import EMBEDDING_PROFILE, EmbeddingModel, configured_model
 from app.models import CodeChunk, EmbeddingGeneration, IndexGeneration, PassageEmbedding, Snapshot, SourceFile
+from app.telemetry import configure_logging
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +93,7 @@ def embed_next(model: EmbeddingModel) -> bool:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO)
+    configure_logging(get_settings().app_env)
     model = configured_model()
     if model is None:
         raise RuntimeError("Set EMBEDDING_MODEL_DIR before starting the embedding worker")

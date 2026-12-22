@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from app.config import get_settings
 from app.db import Database
 from app.models import User, Workspace
+from app.telemetry import identify
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 passwords = PasswordHash.recommended()
@@ -37,6 +38,7 @@ class Profile(BaseModel):
 
 
 def issue_token(user: User) -> AccessToken:
+    identify(user_id=user.id)
     return AccessToken(
         access_token=jwt.encode(
             {"sub": str(user.id), "exp": datetime.now(timezone.utc) + token_lifetime},
@@ -70,6 +72,7 @@ def current_user(
     user = database.get(User, user_id)
     if user is None:
         raise unauthorized("Invalid or expired session")
+    identify(user_id=user.id)
     return user
 
 

@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.auth import SignedInUser
+from app.telemetry import identify
 from app.chunking import INDEX_PROFILE
 from app.config import get_settings
 from app.db import Database
@@ -101,6 +102,7 @@ def owned_document(database: Database, identity: UUID, user_id: UUID):
     ).one_or_none()
     if row is None or not repository_accessible(database, row[2]):
         raise HTTPException(404, "Document not found")
+    identify(workspace_id=row[2].workspace_id)
     return row
 
 

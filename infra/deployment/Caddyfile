@@ -5,7 +5,7 @@
         Referrer-Policy "same-origin"
     }
 
-    @api path /health/ready /webhooks/github
+    @api path /health/startup /health/ready /health/live /webhooks/github
     handle @api {
         reverse_proxy api:8000
     }

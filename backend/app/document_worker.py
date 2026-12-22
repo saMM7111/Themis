@@ -8,10 +8,12 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.db import get_engine
 from app.document_graph import GraphState, build_graph
 from app.generation import GenerationUnavailable
 from app.models import DocumentRun, Snapshot
+from app.telemetry import configure_logging
 
 logger = logging.getLogger(__name__)
 LEASE = timedelta(minutes=5)
@@ -62,10 +64,15 @@ def process(graph, identity: UUID, attempt: int, state: GraphState) -> None:
                 state.update(changes)
             step = state["next_step"]
             if step == "complete":
-                update_claim(
+                published = update_claim(
                     identity, attempt, status="completed", stage=step, completed_at=now(),
                     sections=state["sections"], checkpoint=None, lease_until=None, error=None,
                 )
+                if published:
+                    logger.info("Guide published", extra={"fields": {
+                        "event": "guide_published", "operation": "generate_guide",
+                        "jobId": str(identity), "attempt": attempt,
+                    }})
                 return
             if not update_claim(
                 identity, attempt, stage=step, checkpoint=state, lease_until=now() + LEASE,
@@ -77,7 +84,7 @@ def process(graph, identity: UUID, attempt: int, state: GraphState) -> None:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO)
+    configure_logging(get_settings().app_env)
     graph = build_graph()
     while True:
         try:
@@ -88,12 +95,17 @@ def main() -> None:
                 except SQLAlchemyError:
                     raise
                 except Exception as error:
-                    logger.error("Documentation %s failed with %s", job[0], type(error).__name__)
+                    logger.exception("Guide generation failed", extra={"fields": {
+                        "event": "guide_failed", "operation": "generate_guide",
+                        "jobId": str(job[0]), "failureType": type(error).__name__,
+                    }})
                     update_claim(job[0], job[1], status="failed",
                         error="Documentation could not be generated.", lease_until=None, checkpoint=None)
                 continue
         except SQLAlchemyError as error:
-            logger.warning("Documentation database operation failed with %s", type(error).__name__)
+            logger.warning("Documentation database operation failed", extra={"fields": {
+                "event": "dependency_failed", "dependency": "database", "failureType": type(error).__name__,
+            }})
         sleep(2)
 
 

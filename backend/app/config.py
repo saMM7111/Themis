@@ -1,9 +1,12 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, PositiveInt, SecretStr, field_validator
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 from app.github_source import repository_slug
 
@@ -21,7 +24,10 @@ class GitHubBinding(BaseModel):
 
 
 class Settings(BaseSettings):
-    database_url: str
+    model_config = SettingsConfigDict(frozen=True, hide_input_in_errors=True)
+
+    app_env: Literal["development", "test", "production"] = "development"
+    database_url: str = Field(repr=False)
     auth_secret: SecretStr = Field(repr=False)
     themis_open_registration: bool = True
     embedding_model_dir: Path | None = None
@@ -31,6 +37,17 @@ class Settings(BaseSettings):
     themis_github_app_issuer: str | None = None
     themis_github_app_key_file: Path | None = None
     themis_github_bindings: list[GitHubBinding] = Field(default_factory=list, repr=False)
+
+    @field_validator("database_url")
+    @classmethod
+    def validate_database_url(cls, value: str) -> str:
+        try:
+            url = make_url(value)
+        except ArgumentError:
+            raise ValueError("DATABASE_URL must be a PostgreSQL URL using psycopg") from None
+        if url.drivername != "postgresql+psycopg" or not url.database:
+            raise ValueError("DATABASE_URL must be a PostgreSQL URL using psycopg")
+        return value
 
     @field_validator("themis_github_bindings")
     @classmethod

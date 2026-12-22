@@ -7,6 +7,7 @@ from sqlalchemy import select
 from app.auth import SignedInUser
 from app.db import Database
 from app.models import Workspace
+from app.telemetry import identify
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
@@ -31,4 +32,5 @@ def get_workspace(workspace_id: UUID, user: SignedInUser, database: Database) ->
     )
     if workspace is None:
         raise HTTPException(status_code=404, detail="Workspace not found")
+    identify(workspace_id=workspace.id)
     return workspace

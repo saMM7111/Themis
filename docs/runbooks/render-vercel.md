@@ -8,7 +8,7 @@ Connect only `saMM7111/Themis` in Render's GitHub integration. Create a
 service and one Free PostgreSQL database. It generates an authentication secret,
 keeps database traffic on Render's private network, and applies migrations before
 the API starts. Import, indexing, and documentation workers run in the same service.
-Check that the service's `/health/ready` endpoint returns `{"status":"ok"}`.
+Check that the service's `/health/ready` endpoint returns HTTP 200.
 
 This profile uses keyword search and source excerpts by default. The Free web
 service sleeps after 15 minutes without inbound traffic and can take about one
@@ -16,6 +16,34 @@ minute to wake. Interrupted jobs resume after their leases expire. Free Render
 Postgres expires after 30 days, including the saved source, conversations, and
 guides. Use this configuration for a temporary demo.
 [Render Free limits](https://render.com/docs/free)
+
+## Backend diagnostics
+
+| Probe | Expected behavior |
+| --- | --- |
+| `/health/startup` | Returns 200 after the API initializes. The launcher applies migrations before opening the port. |
+| `/health/live` | Returns 200 when the API can respond. It makes no remote calls. |
+| `/health/ready` | Returns 200 when PostgreSQL responds and 503 when unavailable. The probe allows two seconds and shares its result for three seconds. |
+
+In the Render service logs, filter JSON entries by `event`. For a failing
+API request, capture the `X-Request-ID` response header and search for the
+matching `requestId`. HTTP entries contain the route template, status, and
+duration in milliseconds. Authenticated user and workspace IDs appear when
+known. Successful probes are omitted. Changes in database readiness use
+`event=readiness_changed`.
+
+`APP_ENV` labels backend logs. It accepts `development`, `test`, or
+`production`, defaults to `development` in local Compose, and is set to
+`production` by the Render blueprint and Linux HTTPS profile. It is
+non-sensitive and changes take effect after a restart. The API requires
+`DATABASE_URL` with the SQLAlchemy psycopg driver. The Render launcher
+normalizes the platform-provided PostgreSQL URL before starting the API.
+
+The free-tier demo currently uses platform log retention. Prometheus metrics,
+alert routing, and application-wide trace propagation are still release work.
+The app maintains its existing Alembic migrations and pinned Python requirements
+while the migration and dependency workflows are reviewed against the engineering
+standards.
 
 ## Vercel frontend
 

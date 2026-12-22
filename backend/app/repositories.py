@@ -7,6 +7,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.auth import SignedInUser
+from app.telemetry import identify
 from app.chunking import INDEX_PROFILE
 from app.config import get_settings
 from app.db import Database
@@ -94,6 +95,7 @@ def require_workspace(database: Database, workspace_id: UUID, user_id: UUID) -> 
         Workspace.id == workspace_id, Workspace.owner_id == user_id
     )):
         raise HTTPException(404, "Workspace not found")
+    identify(workspace_id=workspace_id)
 
 
 def require_repository(
@@ -108,6 +110,7 @@ def require_repository(
     repository = database.scalar(statement)
     if repository is None or (not for_removal and not repository_accessible(database, repository)):
         raise HTTPException(404, "Repository not found")
+    identify(workspace_id=repository.workspace_id)
     return repository
 
 

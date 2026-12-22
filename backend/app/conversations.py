@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.auth import SignedInUser
+from app.telemetry import identify
 from app.chunking import identifier_terms, search_terms
 from app.db import Database
 from app.evidence import (
@@ -84,6 +85,7 @@ def owned_conversation(
     row = database.execute(statement).one_or_none()
     if row is None or not repository_accessible(database, row[2]):
         raise HTTPException(404, "Conversation not found")
+    identify(workspace_id=row[2].workspace_id)
     return row[0], row[1], row[2]
 
 

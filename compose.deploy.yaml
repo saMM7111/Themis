@@ -3,7 +3,16 @@ services:
     restart: unless-stopped
     ports: !reset []
     environment:
+      APP_ENV: production
       THEMIS_OPEN_REGISTRATION: ${THEMIS_OPEN_REGISTRATION:-false}
+
+  worker:
+    environment:
+      APP_ENV: production
+
+  docs-worker:
+    environment:
+      APP_ENV: production
 
   web:
     restart: unless-stopped

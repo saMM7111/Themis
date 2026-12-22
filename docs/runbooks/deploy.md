@@ -17,7 +17,7 @@ docker compose -f compose.yaml -f compose.deploy.yaml up -d --build --wait
 curl --fail https://themis.example.com/health/ready
 ```
 
-The gateway serves the web application, readiness endpoint, and GitHub webhook.
+The gateway serves the web application, health probes, and GitHub webhook.
 The frontend uses HTTPS-only session cookies. The database, worker, and internal
 API ports stay on the container network. Append the embedding and GitHub App
 overrides from the README when those features are configured on the host.

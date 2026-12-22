@@ -9,11 +9,13 @@ from sqlalchemy import insert, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, aliased
 
+from app.config import get_settings
 from app.db import get_engine
 from app.github_app import installation_headers, private_archive, repository_accessible, repository_metadata, workspace_binding
 from app.github_source import ArchiveContents, ImportErrorDetail, fetch_archive, resolve_commit
 from app.index_worker import index_next
 from app.models import RUNNING_IMPORT_STATES, ImportJob, Repository, Snapshot, SourceFile
+from app.telemetry import configure_logging
 
 logger = logging.getLogger(__name__)
 LEASE = timedelta(minutes=5)
@@ -180,26 +182,38 @@ def run_import(client: httpx.Client, claim: Claim) -> None:
             publish(claim, contents)
     except ImportErrorDetail as error:
         fail(claim, str(error))
+        logger.warning("GitHub import failed", extra={"fields": {
+            "event": "import_failed", "operation": "repository_import", "jobId": str(claim.job_id),
+            "attempt": claim.attempt, "failureType": type(error).__name__,
+        }})
     except SQLAlchemyError:
         raise
     except Exception as error:
-        logger.error("Import %s failed with %s", claim.job_id, type(error).__name__)
+        logger.exception("Import failed", extra={"fields": {
+            "event": "import_failed", "operation": "repository_import", "jobId": str(claim.job_id),
+            "failureType": type(error).__name__,
+        }})
         fail(claim, "Could not process the repository archive. Retry the import.")
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO)
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    configure_logging(get_settings().app_env)
     with httpx.Client(timeout=10, headers={"User-Agent": "Themis repository importer"}) as client:
         while True:
             try:
                 claim = claim_next()
                 if claim is not None:
+                    logger.info("Import claimed", extra={"fields": {
+                        "event": "import_claimed", "operation": "repository_import",
+                        "jobId": str(claim.job_id), "attempt": claim.attempt,
+                    }})
                     run_import(client, claim)
                 if index_next() or claim is not None:
                     continue
             except SQLAlchemyError as error:
-                logger.warning("Import database operation failed with %s", type(error).__name__)
+                logger.warning("Import database operation failed", extra={"fields": {
+                    "event": "dependency_failed", "dependency": "database", "failureType": type(error).__name__,
+                }})
             sleep(2)
 
 
