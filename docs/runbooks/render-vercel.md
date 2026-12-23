@@ -91,6 +91,24 @@ with a new email and password. Set registration back to `false` and redeploy.
 Sign in and verify a public repository import, a question with source citations,
 and a generated guide.
 
+## Verify a release
+
+Use the full commit SHA shown on the live Render deployment. The backend and
+frontend may deploy different commits when a change only touches one app.
+From the repository root, run:
+
+```sh
+uv run --project backend --locked python -m scripts.smoke_release \
+  --frontend https://themis-bay.vercel.app \
+  --backend https://themis-api-d91o.onrender.com \
+  --backend-commit YOUR_RENDER_COMMIT_SHA
+```
+
+The check uses unauthenticated reads. It verifies the sign-in page, Render's
+startup, liveness, and PostgreSQL readiness, the unauthenticated API response,
+and the deployed build metric. The authenticated workflow is covered by the
+Chromium test and should also be checked in the live demo before release.
+
 ## GitHub App for private imports
 
 Register a separate, account-only [GitHub App](https://github.com/settings/apps/new)
