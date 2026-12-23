@@ -1,0 +1,5 @@
+lending:
+  usual_days: 14
+  reference_days: 0
+  renewal_limit: 2
+  hold_expiry_hours: 48

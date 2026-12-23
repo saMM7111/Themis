@@ -1,0 +1,12 @@
+[
+  {"id":"transit-standard-fare","question":"What is BASE_FARE in cents?","answerable":true,"evidence":[{"path":"fares.py","start_line":2,"end_line":2,"contains":"BASE_FARE = 240"}]},
+  {"id":"transit-concession-fare","question":"What is the CONCESSION_FARE for a trip?","answerable":true,"evidence":[{"path":"fares.py","start_line":3,"end_line":3,"contains":"CONCESSION_FARE = 120"}]},
+  {"id":"transit-cap","question":"What value does DAILY_CAP set for daily travel?","answerable":true,"evidence":[{"path":"fares.py","start_line":4,"end_line":4,"contains":"DAILY_CAP = 720"}]},
+  {"id":"transit-cap-application","question":"How does fare_for_trip keep the charge below the daily fare cap?","answerable":true,"evidence":[{"path":"fares.py","start_line":10,"end_line":10,"contains":"return min(normal"}]},
+  {"id":"transit-transfer-limit","question":"What is the TRANSFER_MINUTES limit?","answerable":true,"evidence":[{"path":"tap.py","start_line":4,"end_line":4,"contains":"TRANSFER_MINUTES = 45"}]},
+  {"id":"transit-transfer-balance","question":"Does record_tap change the balance for a recent transfer?","answerable":true,"evidence":[{"path":"tap.py","start_line":9,"end_line":9,"contains":"\"result\": \"transfer\""}]},
+  {"id":"transit-low-credit","question":"What result does record_tap return when balance is lower than charge?","answerable":true,"evidence":[{"path":"tap.py","start_line":12,"end_line":12,"contains":"\"result\": \"insufficient_credit\""}]},
+  {"id":"transit-payment-flow","question":"How does record_tap use fare_for_trip to debit the balance?","answerable":true,"evidence":[{"path":"tap.py","start_line":10,"end_line":10,"contains":"charge = fare_for_trip"},{"path":"tap.py","start_line":13,"end_line":13,"contains":"balance - charge"},{"path":"fares.py","start_line":10,"end_line":10,"contains":"return min(normal"}]},
+  {"id":"transit-station-file","question":"Where does the kiosk keep the local event file?","answerable":true,"evidence":[{"path":"README.md","start_line":8,"end_line":8,"contains":"state/station.json"}]},
+  {"id":"transit-unknown","question":"Which bank processes the city's credit card refunds?","answerable":false,"evidence":[]}
+]

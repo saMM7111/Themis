@@ -1,0 +1,12 @@
+[
+  {"id":"lending-usual-duration","question":"How many usual_days does the lending policy allow?","answerable":true,"evidence":[{"path":"policy.yaml","start_line":2,"end_line":2,"contains":"usual_days: 14"}]},
+  {"id":"lending-reference-duration","question":"What reference_days value does the lending policy specify?","answerable":true,"evidence":[{"path":"policy.yaml","start_line":3,"end_line":3,"contains":"reference_days: 0"}]},
+  {"id":"lending-renewal-cap","question":"How many renewals does renewal_limit allow?","answerable":true,"evidence":[{"path":"policy.yaml","start_line":4,"end_line":4,"contains":"renewal_limit: 2"}]},
+  {"id":"lending-hold-expiry","question":"How many hours does hold_expiry_hours allow for a hold?","answerable":true,"evidence":[{"path":"policy.yaml","start_line":5,"end_line":5,"contains":"hold_expiry_hours: 48"}]},
+  {"id":"lending-reference-flow","question":"How does due_days select and read reference_days for a reference item?","answerable":true,"evidence":[{"path":"loans.py","start_line":4,"end_line":4,"contains":"rule ="},{"path":"loans.py","start_line":5,"end_line":5,"contains":"return policy"},{"path":"policy.yaml","start_line":3,"end_line":3,"contains":"reference_days: 0"}]},
+  {"id":"lending-renewal-hold","question":"Can may_renew let someone renew when hold_exists is true?","answerable":true,"evidence":[{"path":"loans.py","start_line":8,"end_line":8,"contains":"if hold_exists:"},{"path":"loans.py","start_line":9,"end_line":9,"contains":"return False"}]},
+  {"id":"lending-overdue","question":"Which comparison in overdue decides whether a loan is past its time limit?","answerable":true,"evidence":[{"path":"loans.py","start_line":13,"end_line":13,"contains":"days_out > elapsed_limit"}]},
+  {"id":"lending-intake","question":"What does the batch intake call its UTF-8 CSV file?","answerable":true,"evidence":[{"path":"README.md","start_line":7,"end_line":7,"contains":"loans.csv"}]},
+  {"id":"lending-reports","question":"In which folder are archived monthly reports stored?","answerable":true,"evidence":[{"path":"README.md","start_line":10,"end_line":10,"contains":"reports/monthly"}]},
+  {"id":"lending-unknown","question":"What pet insurance carrier covers the branch therapy dogs?","answerable":false,"evidence":[]}
+]

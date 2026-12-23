@@ -199,11 +199,11 @@ That option creates one conversation per test question and uses the app's
 normal answer settings. `--mode` selects how the search benchmark retrieves
 evidence.
 
-The PostgreSQL checks run 11 labeled questions across three synthetic
-repositories with Python, TypeScript, and documentation. They cover exact
-symbols, cross-file behavior, setup, and questions with no supporting source.
-These cases serve as regression fixtures for development. The release benchmark
-also needs held-out cases and human review of claim support.
+The PostgreSQL checks run 11 development cases and a separate 30-case
+[held-out suite](evals/heldout/README.md). The held-out repositories cover
+Python, TypeScript, Markdown, and YAML. GitHub Actions prints retrieval
+recall, citation recall, abstention, verified quote counts, and p95 latency.
+Human review of claim support and the larger release evaluation are pending.
 
 The deterministic refresh checks in `tests/integration/test_refresh.py`
 require `THEMIS_TEST_DATABASE_URL` for a dedicated, migrated PostgreSQL test

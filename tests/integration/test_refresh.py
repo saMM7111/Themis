@@ -320,16 +320,20 @@ def test_eval_runner_scores_seeded_http_snapshot(database_engine):
     assert report["unanswerable_abstention_rate"] == 1.0
 
 
-@pytest.mark.parametrize("suite", ["shipping", "library_kiosk"])
-def test_additional_retrieval_suites(database_engine, suite):
+@pytest.mark.parametrize(("suite", "held_out"), [
+    ("shipping", False), ("library_kiosk", False),
+    ("transit", True), ("gallery", True), ("lending", True),
+])
+def test_additional_retrieval_suites(database_engine, suite, held_out):
     base = os.environ.get("THEMIS_TEST_INTERNAL_API_URL")
     if not base:
         pytest.skip("Set THEMIS_TEST_INTERNAL_API_URL to the API for the dedicated database")
     evals = Path(__file__).resolve().parents[2] / "evals"
-    fixture = evals / "fixtures" / suite
+    fixture = evals / "heldout" / suite / "source" if held_out else evals / "fixtures" / suite
+    questions = fixture.parent / "questions.json" if held_out else evals / "questions" / f"{suite}.json"
     sources = {file.relative_to(fixture).as_posix(): file.read_text(encoding="utf-8")
-               for file in fixture.rglob("*") if file.is_file()}
-    raw = json.loads((evals / "questions" / f"{suite}.json").read_text(encoding="utf-8"))
+               for file in fixture.rglob("*") if file.is_file() and file.suffix.lower() in LANGUAGES}
+    raw = json.loads(questions.read_text(encoding="utf-8"))
     cases = [Case.model_validate(case) for case in raw]
     engine = database_engine
     with httpx.Client(base_url=base, timeout=20) as client:
@@ -344,16 +348,20 @@ def test_additional_retrieval_suites(database_engine, suite):
             db.add(repository)
             db.flush()
             repository_id = repository.id
-        snapshot = seed_snapshot(engine, repository_id, "c" * 40, sources)
+        fixture_commit = sha256(json.dumps(sources, sort_keys=True).encode()).hexdigest()[:40]
+        snapshot = seed_snapshot(engine, repository_id, fixture_commit, sources)
         assert index_worker.index_next()
         report = run_suite(client, cases, str(repository_id), str(snapshot), "lexical", 10, True)
         assert client.delete(f"/repositories/{repository_id}").status_code == 204
     print(suite, {field: report[field] for field in (
         "cases", "recall_at_k", "citation_recall", "unanswerable_abstention_rate", "citations_verified",
+        "p95_retrieval_ms", "p95_answer_ms",
     )})
     assert report["cases"] == len(cases)
     assert report["recall_at_k"] >= 0.85
     assert report["citations_verified"] > 0
+    if held_out:
+        assert report["unanswerable_abstention_rate"] >= 0.90
 
 
 def test_signed_push_queues_one_trailing_import_without_disrupting_inflight_work(database_engine):
