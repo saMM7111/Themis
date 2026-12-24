@@ -17,6 +17,11 @@ Postgres expires after 30 days, including the saved source, conversations, and
 guides. Use this configuration for a temporary demo.
 [Render Free limits](https://render.com/docs/free)
 
+During a redeploy, the supervisor signals the API and workers and waits up to
+ten seconds. Workers stop claiming jobs, finish work that fits in the window,
+and dispose their database pools. An interrupted import or guide can be reclaimed
+when its lease expires. A guide resumes from its last committed checkpoint.
+
 ## Backend diagnostics
 
 | Probe | Expected behavior |
@@ -60,13 +65,23 @@ and source text. The Linux HTTPS gateway keeps it on the backend network.
 | `application_operations_in_flight` | Gauge, operations | Operation. Track concurrent application work. |
 | `application_dependency_requests_total` | Counter, operations | Dependency, operation, outcome. Currently covers database readiness probes. |
 | `application_dependency_request_duration_seconds` | Histogram, seconds | Same dependency labels. Track probe latency. |
+| `themis_queue_jobs` | Gauge, jobs | Queue `import` or `guide` and state `queued`, `running`, or `expired`. |
+| `themis_queue_oldest_wait_seconds` | Gauge, seconds | Queue. Age of its oldest queued job, or zero when empty. |
+| `themis_queue_sample_timestamp_seconds` | Gauge, Unix seconds | No labels. Zero until the first successful sample. |
 
 The backend owns these metrics. Outcomes are `success`, `error`, `timeout`,
 `cancelled`, and `rejected`. Process and Python runtime collectors are
-enabled where supported. Worker outcomes still use Render's JSON logs.
-Dashboard retention, alert routing, cross-process worker metrics, and
-trace propagation remain release work. Existing database migrations still
-use Alembic.
+enabled where supported. Queue metrics come from PostgreSQL so the API can
+see work in separate worker processes. The sampler runs every 30 seconds
+with a two-second timeout. A failed sample leaves the last values and
+timestamp intact. The database operation label is `queue_sample`.
+
+Prometheus users can load [the queue alert rules](../../infra/monitoring/themis-alerts.yml).
+Validate them with `promtool check rules infra/monitoring/themis-alerts.yml`.
+Alert routing and retention depend on the monitoring service. Continuous
+scrapes of the free Render URL can prevent it from sleeping. The demo has no
+continuous scraper configured. Worker completion details are in Render's
+JSON logs. Existing database migrations still use Alembic.
 
 ## Vercel frontend
 

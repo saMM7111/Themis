@@ -16,6 +16,7 @@ from app.github_source import ArchiveContents, ImportErrorDetail, fetch_archive,
 from app.index_worker import index_next
 from app.models import RUNNING_IMPORT_STATES, ImportJob, Repository, Snapshot, SourceFile
 from app.telemetry import configure_logging
+from app.worker_lifecycle import worker_shutdown
 
 logger = logging.getLogger(__name__)
 LEASE = timedelta(minutes=5)
@@ -198,8 +199,11 @@ def run_import(client: httpx.Client, claim: Claim) -> None:
 
 def main() -> None:
     configure_logging(get_settings().app_env)
-    with httpx.Client(timeout=10, headers={"User-Agent": "Themis repository importer"}) as client:
-        while True:
+    with (
+        worker_shutdown("import") as stopping,
+        httpx.Client(timeout=10, headers={"User-Agent": "Themis repository importer"}) as client,
+    ):
+        while not stopping():
             try:
                 claim = claim_next()
                 if claim is not None:
@@ -208,6 +212,8 @@ def main() -> None:
                         "jobId": str(claim.job_id), "attempt": claim.attempt,
                     }})
                     run_import(client, claim)
+                if stopping():
+                    break
                 if index_next() or claim is not None:
                     continue
             except SQLAlchemyError as error:

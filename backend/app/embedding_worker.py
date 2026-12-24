@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 from hashlib import sha256
 from itertools import batched
 from struct import pack
@@ -14,6 +15,7 @@ from app.db import get_engine
 from app.embeddings import EMBEDDING_PROFILE, EmbeddingModel, configured_model
 from app.models import CodeChunk, EmbeddingGeneration, IndexGeneration, PassageEmbedding, Snapshot, SourceFile
 from app.telemetry import configure_logging
+from app.worker_lifecycle import worker_shutdown
 
 logger = logging.getLogger(__name__)
 
@@ -94,10 +96,15 @@ def embed_next(model: EmbeddingModel) -> bool:
 
 def main() -> None:
     configure_logging(get_settings().app_env)
+    with worker_shutdown("embedding") as stopping:
+        run(stopping)
+
+
+def run(stopping: Callable[[], bool]) -> None:
     model = configured_model()
     if model is None:
         raise RuntimeError("Set EMBEDDING_MODEL_DIR before starting the embedding worker")
-    while True:
+    while not stopping():
         try:
             if embed_next(model):
                 continue

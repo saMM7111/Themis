@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from time import sleep
 from uuid import UUID
@@ -14,6 +15,7 @@ from app.document_graph import GraphState, build_graph
 from app.generation import GenerationUnavailable
 from app.models import DocumentRun, Snapshot
 from app.telemetry import configure_logging
+from app.worker_lifecycle import worker_shutdown
 
 logger = logging.getLogger(__name__)
 LEASE = timedelta(minutes=5)
@@ -85,8 +87,13 @@ def process(graph, identity: UUID, attempt: int, state: GraphState) -> None:
 
 def main() -> None:
     configure_logging(get_settings().app_env)
+    with worker_shutdown("document") as stopping:
+        run(stopping)
+
+
+def run(stopping: Callable[[], bool]) -> None:
     graph = build_graph()
-    while True:
+    while not stopping():
         try:
             job = claim()
             if job:
