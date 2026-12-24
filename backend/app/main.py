@@ -1,5 +1,6 @@
+import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -10,6 +11,7 @@ from starlette.responses import Response
 from app import auth, conversations, documents, health, repositories, search, webhooks, workspaces
 from app.config import get_settings
 from app.metrics import instrument, metrics
+from app.queue_metrics import QueueMonitor
 from app.telemetry import AccessLog
 
 logger = logging.getLogger("themis.api")
@@ -19,12 +21,21 @@ logger = logging.getLogger("themis.api")
 async def lifespan(application: FastAPI):
     settings = get_settings()
     application.state.database_probe = health.DatabaseProbe(settings.database_url)
+    queue_monitor = QueueMonitor(settings.database_url)
+    with instrument():
+        metrics.registry.register(queue_monitor)
+    queue_task = asyncio.create_task(queue_monitor.run())
     with instrument():
         metrics.build_info.labels(application.version, settings.app_commit).set(1)
     logger.info("Application started", extra={"fields": {"event": "startup_completed"}})
     try:
         yield
     finally:
+        queue_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await queue_task
+        with instrument():
+            metrics.registry.unregister(queue_monitor)
         logger.info("Application stopped", extra={"fields": {"event": "shutdown_completed"}})
 
 

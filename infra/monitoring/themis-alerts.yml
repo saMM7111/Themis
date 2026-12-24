@@ -1,0 +1,31 @@
+groups:
+  - name: themis
+    rules:
+      - alert: ThemisQueueSampleStale
+        expr: time() - themis_queue_sample_timestamp_seconds > 120
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Themis has no recent queue sample
+          description: Check the API's database readiness and queue_sample_failed log events.
+      - alert: ThemisQueueDelayed
+        expr: |
+          (themis_queue_oldest_wait_seconds > 180)
+          and on (job, instance) (time() - themis_queue_sample_timestamp_seconds < 120)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Themis {{ $labels.queue }} queue is delayed
+          description: An unclaimed job has waited more than three minutes. Check the worker for that queue.
+      - alert: ThemisWorkerLeaseExpired
+        expr: |
+          (themis_queue_jobs{state="expired"} > 0)
+          and on (job, instance) (time() - themis_queue_sample_timestamp_seconds < 120)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Themis {{ $labels.queue }} worker has unreclaimed leases
+          description: Check that the worker can claim jobs and connect to PostgreSQL.

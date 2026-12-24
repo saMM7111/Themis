@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 from datetime import timedelta
@@ -8,6 +9,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from prometheus_client import CollectorRegistry
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
@@ -16,11 +18,13 @@ from app.document_graph import LOCAL_MODEL, TEMPLATE, DocumentSection
 from app.documents import document_freshness
 from app.evidence import Citation, SupportedClaim
 from app.github_source import LANGUAGES
+from app.metrics import Metrics
 from app.models import (
     CodeChunk, DocumentRun, EmbeddingGeneration, ImportJob, IndexGeneration, PassageEmbedding,
     Repository, Snapshot, SourceFile, User, WebhookEvent, Workspace,
 )
 from app.repositories import active_snapshot
+from app.queue_metrics import QueueMonitor
 from evals.run import Case, run_suite
 
 
@@ -88,6 +92,37 @@ def source_claim(path):
         chunk_id=uuid4(), path=path, start_line=1, end_line=1, commit_sha="a" * 40,
         quote="def example():",
     ))
+
+
+def test_queue_metrics_report_waiting_and_expired_jobs(database_engine):
+    engine = database_engine
+    measurements = Metrics(CollectorRegistry())
+    monitor = QueueMonitor(engine.url.render_as_string(hide_password=False), measurements)
+    measurements.registry.register(monitor)
+    repository = seed_repository(engine)
+    snapshot = seed_snapshot(engine, repository, "1" * 40, {"api.py": "def api():\n    return 1\n"})
+    assert index_worker.index_next()
+    with Session(engine) as db, db.begin():
+        index = db.scalar(select(IndexGeneration).where(IndexGeneration.snapshot_id == snapshot))
+        db.add(ImportJob(
+            repository_id=repository, status="queued", created_at=import_worker.now() - timedelta(seconds=12),
+        ))
+        db.add(DocumentRun(
+            snapshot_id=snapshot, index_generation_id=index.id, request_id=uuid4(),
+            audience="developer", template_version=TEMPLATE, model=LOCAL_MODEL,
+            status="running", attempts=1, lease_until=document_worker.now() - timedelta(seconds=1),
+        ))
+
+    asyncio.run(monitor.sample())
+    assert measurements.registry.get_sample_value("themis_queue_sample_timestamp_seconds") > 0
+    assert measurements.registry.get_sample_value("themis_queue_jobs", {"queue": "import", "state": "queued"}) == 1
+    assert measurements.registry.get_sample_value("themis_queue_jobs", {"queue": "guide", "state": "expired"}) == 1
+    age = measurements.registry.get_sample_value("themis_queue_oldest_wait_seconds", {"queue": "import"})
+    assert age >= 12
+    with Session(engine) as db, db.begin():
+        db.delete(db.get(Repository, repository))
+    asyncio.run(monitor.sample())
+    assert measurements.registry.get_sample_value("themis_queue_jobs", {"queue": "guide", "state": "expired"}) == 0
 
 
 def test_document_worker_reclaims_a_saved_checkpoint(database_engine, monkeypatch):
