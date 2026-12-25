@@ -102,6 +102,10 @@ jobs:
           npm ci --no-audit --no-fund
           npx playwright install --with-deps chromium
           npm run test:e2e
+      - name: Restore the browser test database into a separate database
+        run: |
+          docker compose -p themis-ci exec -T -e THEMIS_DISPOSABLE_STACK=1 db \
+            sh -s < scripts/check_restore.sh
       - if: failure()
         run: docker compose -p themis-ci logs --tail 60
       - if: always()

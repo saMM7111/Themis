@@ -57,3 +57,8 @@ pg_restore --exit-on-error --no-owner --dbname "$THEMIS_TEST_RESTORE_URL" backup
 psql "$THEMIS_TEST_RESTORE_URL" -c 'SELECT version_num FROM alembic_version'
 psql "$THEMIS_TEST_RESTORE_URL" -c 'SELECT count(*) FROM snapshots'
 ```
+
+GitHub Actions also checks recovery with data created by the Chromium journey.
+It dumps the disposable test database, restores into a separate database, and
+compares the schema revision and counts of snapshots, source files, and
+completed guides. The temporary dump and restore database are cleaned up.
