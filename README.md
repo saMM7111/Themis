@@ -162,6 +162,8 @@ pushes to `main` and on pull requests.
 See [Render and Vercel deployment](docs/runbooks/render-vercel.md) for the
 free-tier demo, or the [Linux deployment and recovery runbook](docs/runbooks/deploy.md)
 for the HTTPS Compose profile, upgrades, and backup verification.
+The [public demo validation report](docs/release-validation.md) records the
+release checks, benchmark results, and remaining acceptance criteria.
 
 Use Python 3.13 and uv. The backend's `pyproject.toml` and `uv.lock` are the
 dependency sources. Run the checks from the repository root.
